@@ -1,1 +1,5 @@
 //! Kılavuz core: voice questions about the screen, answered by an AI harness.
+pub mod error;
+pub mod lang;
+pub mod paths;
+pub mod settings;
