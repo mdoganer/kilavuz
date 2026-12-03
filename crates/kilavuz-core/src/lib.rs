@@ -4,3 +4,4 @@ pub mod lang;
 pub mod paths;
 pub mod settings;
 pub mod audio;
+pub mod stt;
