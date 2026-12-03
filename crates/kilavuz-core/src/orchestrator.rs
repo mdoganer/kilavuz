@@ -60,6 +60,8 @@ pub struct Parts {
     pub beeps: bool,
 }
 
+type HarnessChange = Box<dyn FnOnce(&mut dyn Harness) + Send>;
+
 struct Inner {
     state: Mutex<State>,
     mode: Mutex<TalkMode>,
@@ -69,6 +71,7 @@ struct Inner {
     listener: Mutex<Box<dyn Listener + Send>>,
     stt: Arc<dyn Stt>,
     harness: Mutex<Box<dyn Harness>>,
+    pending: Mutex<Vec<HarnessChange>>,
     tts: Arc<dyn Tts + Send + Sync>,
     beeps: bool,
     rec_stop: StopFlag,
@@ -81,7 +84,8 @@ pub struct Orchestrator {
 }
 
 impl Orchestrator {
-    pub fn new(parts: Parts, mode: TalkMode, ui_lang: Lang) -> (Orchestrator, Receiver<Event>) {
+    pub fn new(mut parts: Parts, mode: TalkMode, ui_lang: Lang) -> (Orchestrator, Receiver<Event>) {
+        parts.harness.warm();
         let (events, rx) = mpsc::channel();
         let inner = Inner {
             state: Mutex::new(State::Idle),
@@ -92,6 +96,7 @@ impl Orchestrator {
             listener: Mutex::new(parts.listener),
             stt: parts.stt,
             harness: Mutex::new(parts.harness),
+            pending: Mutex::new(Vec::new()),
             tts: parts.tts,
             beeps: parts.beeps,
             rec_stop: StopFlag::new(),
@@ -109,10 +114,20 @@ impl Orchestrator {
         *self.inner.mode.lock().unwrap() = mode;
     }
 
-    /// Runs `f` on the harness, e.g. to change the model or game context.
+    /// Runs `f` on the harness and waits for it; blocks while a question is running.
+    /// Prefer `configure_harness` from UI code.
     pub fn with_harness(&self, f: impl FnOnce(&mut dyn Harness)) {
         let mut h = self.inner.harness.lock().unwrap();
         f(h.as_mut());
+    }
+
+    /// Changes the harness (model, game context, shutdown) without waiting: applied now if
+    /// no question is running, otherwise right before the next question.
+    pub fn configure_harness(&self, f: impl FnOnce(&mut dyn Harness) + Send + 'static) {
+        match self.inner.harness.try_lock() {
+            Ok(mut h) => f(h.as_mut()),
+            Err(_) => self.inner.pending.lock().unwrap().push(Box::new(f)),
+        }
     }
 
     /// Never blocks: slow work happens on a worker thread.
@@ -130,7 +145,7 @@ impl Orchestrator {
                 let w = self.inner.clone();
                 std::thread::spawn(move || w.voice_turn());
             }
-            (State::Idle, Input::AskText(q)) => {
+            (State::Idle, Input::AskText(q)) if !q.trim().is_empty() => {
                 *state = State::Thinking;
                 inner.emit(Event::State(State::Thinking));
                 inner.speak_stop.reset();
@@ -213,7 +228,13 @@ impl Inner {
     }
 
     fn answer(&self, image: &[u8], question: String) {
-        let result = self.harness.lock().unwrap().ask(image, &question);
+        let result = {
+            let mut h = self.harness.lock().unwrap();
+            for change in self.pending.lock().unwrap().drain(..) {
+                change(h.as_mut());
+            }
+            h.ask(image, &question)
+        };
         match result {
             Ok(answer) => {
                 self.emit(Event::Answer { question, answer: answer.clone() });
@@ -290,12 +311,12 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration }
+    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration, models: Arc<Mutex<Vec<String>>> }
     impl Harness for FakeHarness {
         fn status(&self) -> HarnessStatus { HarnessStatus::default() }
         fn models(&self) -> Vec<ModelChoice> { vec![] }
         fn set_context(&mut self, _: PromptContext) {}
-        fn set_model(&mut self, _: &str) {}
+        fn set_model(&mut self, m: &str) { self.models.lock().unwrap().push(m.to_string()); }
         fn ask(&mut self, _: &[u8], q: &str) -> Result<String, HarnessError> {
             self.questions.lock().unwrap().push(q.to_string());
             std::thread::sleep(self.delay);
@@ -490,6 +511,40 @@ mod tests {
         let shot = rig.cap.at.lock().unwrap().unwrap();
         let heard = rig.lis.done_at.lock().unwrap().unwrap();
         assert!(shot < heard);
+    }
+
+    #[test]
+    fn configure_harness_never_waits_for_a_question() {
+        let mut rig = Rig::new();
+        rig.har.delay = Duration::from_millis(500);
+        let (o, rx) = rig.start("q", TalkMode::Toggle);
+        o.handle(Input::Press);
+        wait_for(&rx, is_state(State::Thinking), T);
+        let t = Instant::now();
+        o.configure_harness(|h| h.set_model("sonnet"));
+        assert!(t.elapsed() < Duration::from_millis(100), "blocked {:?}", t.elapsed());
+        wait_for(&rx, is_state(State::Idle), T);
+        o.handle(Input::AskText("again".into()));
+        wait_for(&rx, is_state(State::Idle), T);
+        assert_eq!(*rig.har.models.lock().unwrap(), vec!["sonnet"]);
+    }
+
+    #[test]
+    fn configure_harness_applies_now_when_idle() {
+        let rig = Rig::new();
+        let (o, _rx) = rig.start("q", TalkMode::Toggle);
+        o.configure_harness(|h| h.set_model("opus"));
+        assert_eq!(*rig.har.models.lock().unwrap(), vec!["opus"]);
+    }
+
+    #[test]
+    fn empty_typed_question_sends_nothing() {
+        let rig = Rig::new();
+        let (o, _rx) = rig.start("q", TalkMode::Toggle);
+        o.handle(Input::AskText("   ".into()));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(rig.cap.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(o.state(), State::Idle);
     }
 
     #[test]

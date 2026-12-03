@@ -17,6 +17,11 @@ pub fn expand(template: &[String], image: &Path, prompt: &str) -> Vec<String> {
     template.iter().map(|a| a.replace("{image}", &img).replace("{prompt}", prompt)).collect()
 }
 
+/// The whole prompt for one question.
+pub fn full_prompt(ctx: &PromptContext, question: &str) -> String {
+    crate::prompt::one_line(&format!("{} Question: {question}", system_prompt(ctx)))
+}
+
 pub struct CommandHarness {
     template: Vec<String>,
     timeout: Duration,
@@ -40,7 +45,7 @@ impl CommandHarness {
 
     fn run(&self, image: &Path, question: &str) -> Result<String, HarnessError> {
         let program = self.program().ok_or(HarnessError::NotInstalled)?;
-        let prompt = format!("{}\n\nQuestion: {question}", system_prompt(&self.ctx));
+        let prompt = full_prompt(&self.ctx, question);
         let args = expand(&self.template, image, &prompt);
         let mut child = command(&program)
             .args(&args[1..])
@@ -122,12 +127,21 @@ impl Harness for CommandHarness {
 mod tests {
     use super::*;
     use std::path::Path;
+    use crate::prompt::PromptContext;
     use std::time::Duration;
 
     #[test]
     fn expand_placeholders() {
         let t = vec!["gemini".to_string(), "-p".into(), "@{image} {prompt}".into()];
         assert_eq!(expand(&t, Path::new("/tmp/a.jpg"), "Soru?"), vec!["gemini", "-p", "@/tmp/a.jpg Soru?"]);
+    }
+
+    #[test]
+    fn command_prompt_has_no_newlines() {
+        let ctx = PromptContext { notes: "a\nb".into(), ..Default::default() };
+        let p = full_prompt(&ctx, "Soru?\nİkinci satır");
+        assert!(!p.contains('\n') && !p.contains('\r'), "{p:?}");
+        assert!(p.ends_with("Question: Soru? İkinci satır"));
     }
 
     #[test]

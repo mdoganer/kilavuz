@@ -21,7 +21,13 @@ pub fn system_prompt(ctx: &PromptContext) -> String {
     if !ctx.notes.trim().is_empty() {
         parts.push(format!("Player notes: {}", ctx.notes.trim()));
     }
-    parts.join(" ")
+    one_line(&parts.join(" "))
+}
+
+/// Collapses all whitespace (newlines included) to single spaces. Windows cannot pass
+/// newlines to `.cmd` shims, and the model does not need them.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -34,6 +40,15 @@ mod tests {
         assert!(p.contains("Elden Ring"));
         assert!(p.contains("same language"));
         assert!(p.contains("no markdown"));
+    }
+
+    #[test]
+    fn system_prompt_is_one_line() {
+        // Windows refuses newlines in arguments to .cmd shims (npm installs of claude).
+        let ctx = PromptContext { game: "X".into(), notes: "line one\nline two\r\nthree".into(), base_override: None, game_override: Some("a\nb".into()) };
+        let p = system_prompt(&ctx);
+        assert!(!p.contains('\n') && !p.contains('\r'), "{p:?}");
+        assert!(p.contains("line one line two three"));
     }
 
     #[test]

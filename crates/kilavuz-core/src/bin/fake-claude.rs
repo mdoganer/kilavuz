@@ -1,5 +1,5 @@
 //! Test double for Claude Code's headless stream-json mode. Not shipped to users.
-//! FAKE_CLAUDE_MODE: (unset) echo | die_after=N | hang | auth_error
+//! FAKE_CLAUDE_MODE: (unset) echo | die_after=N | hang | auth_error | noread
 use std::io::{BufRead, Write};
 
 fn main() {
@@ -13,6 +13,10 @@ fn main() {
         return;
     }
     let mode = std::env::var("FAKE_CLAUDE_MODE").unwrap_or_default();
+    if mode == "noread" {
+        std::thread::sleep(std::time::Duration::from_secs(3600)); // never reads stdin
+        return;
+    }
     let die_after: Option<u32> = mode.strip_prefix("die_after=").and_then(|n| n.parse().ok());
     let stdout = std::io::stdout();
     let mut out = stdout.lock();

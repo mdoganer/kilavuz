@@ -178,7 +178,7 @@ fn main() -> Result<()> {
                 }
                 holding = hold && !holding;
             }
-            o.with_harness(|h| h.shutdown());
+            o.configure_harness(|h| h.shutdown());
         }
     }
     Ok(())
