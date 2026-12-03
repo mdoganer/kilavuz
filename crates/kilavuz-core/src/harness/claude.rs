@@ -26,7 +26,7 @@ pub fn classify_error(text: &str) -> HarnessError {
 
 struct Session {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Option<ChildStdin>, // taken by the writer thread while a question is being sent
     lines: Receiver<Option<String>>, // None = stdout closed
     stderr: Arc<Mutex<String>>,
 }
@@ -41,8 +41,7 @@ impl Session {
     }
 
     fn kill(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill_tree(&mut self.child);
     }
 
     fn close(mut self) {
@@ -54,9 +53,20 @@ impl Session {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill_tree(&mut self.child);
     }
+}
+
+/// Kills the child and, on Windows, its children too (`claude.cmd` runs node.exe under cmd.exe).
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let mut c = command(std::path::Path::new("taskkill"));
+        c.args(["/T", "/F", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+        let _ = c.status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 enum Attempt {
@@ -85,6 +95,11 @@ impl ClaudeCode {
     pub fn with_env(mut self, key: &str, value: &str) -> ClaudeCode {
         self.env.push((key.into(), value.into()));
         self
+    }
+
+    /// Whether a Claude Code process is currently running for this harness.
+    pub fn is_running(&mut self) -> bool {
+        self.session.as_mut().map(|s| s.alive()).unwrap_or(false)
     }
 
     pub fn args(&self) -> Vec<String> {
@@ -158,7 +173,7 @@ impl ClaudeCode {
                 }
             }
         });
-        self.session = Some(Session { child, stdin, lines, stderr });
+        self.session = Some(Session { child, stdin: Some(stdin), lines, stderr });
         self.turns = 0;
         Ok(())
     }
@@ -171,11 +186,28 @@ impl ClaudeCode {
 
     fn attempt(&mut self, line: &str) -> Attempt {
         let timeout = self.timeout;
-        let Some(session) = self.session.as_mut() else { return Attempt::Died };
-        if session.stdin.write_all(line.as_bytes()).and_then(|_| session.stdin.write_all(b"\n")).and_then(|_| session.stdin.flush()).is_err() {
-            return Attempt::Died;
-        }
         let deadline = Instant::now() + timeout;
+        let Some(session) = self.session.as_mut() else { return Attempt::Died };
+        let Some(mut stdin) = session.stdin.take() else { return Attempt::Died };
+        // The line (a base64 screenshot) is bigger than a pipe buffer: write it on a helper
+        // thread so a child that stops reading cannot block us past the timeout.
+        let payload = format!("{line}\n");
+        let (wtx, wrx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let ok = stdin.write_all(payload.as_bytes()).and_then(|_| stdin.flush()).is_ok();
+            let _ = wtx.send((ok, stdin));
+        });
+        match wrx.recv_timeout(timeout) {
+            Ok((true, stdin)) => session.stdin = Some(stdin),
+            Ok((false, _)) => return Attempt::Died,
+            Err(_) => {
+                if let Some(s) = self.session.take() {
+                    s.kill(); // unblocks the writer thread with a broken pipe
+                }
+                return Attempt::Answer(Err(HarnessError::Timeout));
+            }
+        }
+        let Some(session) = self.session.as_mut() else { return Attempt::Died };
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match session.lines.recv_timeout(left) {
@@ -241,7 +273,12 @@ impl Harness for ClaudeCode {
                 self.start()?;
             }
             match self.attempt(&line) {
-                Attempt::Answer(r) => return r,
+                Attempt::Answer(r) => {
+                    if r.is_ok() && self.turns >= self.history_turns {
+                        let _ = self.start(); // fresh session starts now, ready for the next question
+                    }
+                    return r;
+                }
                 Attempt::Died => {
                     let err = self.session.as_ref().map(|s| s.stderr_tail()).unwrap_or_default();
                     self.stop_session();
@@ -252,6 +289,12 @@ impl Harness for ClaudeCode {
             }
         }
         unreachable!()
+    }
+
+    fn warm(&mut self) {
+        if !self.is_running() {
+            let _ = self.start();
+        }
     }
 
     fn reset(&mut self) {

@@ -50,6 +50,8 @@ pub trait Harness: Send {
     fn set_context(&mut self, ctx: PromptContext);
     fn set_model(&mut self, model: &str);
     fn ask(&mut self, image_jpeg: &[u8], question: &str) -> Result<String, HarnessError>;
+    /// Start any background process now so the first question is fast. Default: nothing.
+    fn warm(&mut self) {}
     fn reset(&mut self);
     fn shutdown(&mut self);
 }

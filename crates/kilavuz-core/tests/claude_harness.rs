@@ -64,3 +64,32 @@ fn turkish_question_round_trips() {
     let mut h = fake(4, 10);
     assert_eq!(h.ask(b"jpg", "Işık nerede?").unwrap(), "echo: Işık nerede? #1");
 }
+
+#[test]
+fn warm_starts_session_before_first_question() {
+    let mut h = fake(4, 10);
+    assert!(!h.is_running());
+    h.warm();
+    assert!(h.is_running());
+    assert_eq!(h.ask(b"jpg", "a").unwrap(), "echo: a #1");
+}
+
+#[test]
+fn restarts_ahead_after_history_limit() {
+    let mut h = fake(1, 10);
+    h.ask(b"jpg", "a").unwrap();
+    assert!(h.is_running(), "next session should already be starting");
+    assert_eq!(h.ask(b"jpg", "b").unwrap(), "echo: b #1");
+}
+
+#[test]
+fn timeout_covers_a_child_that_stops_reading() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut h = fake(4, 1).with_env("FAKE_CLAUDE_MODE", "noread");
+        let big = vec![0u8; 2_000_000]; // larger than any pipe buffer
+        let _ = tx.send(h.ask(&big, "a"));
+    });
+    let r = rx.recv_timeout(Duration::from_secs(5)).expect("ask() blocked past its timeout");
+    assert_eq!(r, Err(HarnessError::Timeout));
+}
