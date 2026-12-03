@@ -6,3 +6,5 @@ pub mod settings;
 pub mod audio;
 pub mod stt;
 pub mod tts;
+pub mod harness;
+pub mod prompt;
