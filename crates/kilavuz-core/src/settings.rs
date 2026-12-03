@@ -1,0 +1,153 @@
+//! User settings, stored as versioned JSON.
+
+use crate::error::CoreError;
+use crate::lang::Lang;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub const SETTINGS_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LanguagePref {
+    #[default]
+    Auto,
+    Tr,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HarnessKind {
+    #[default]
+    ClaudeCode,
+    Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureMode {
+    #[default]
+    CursorMonitor,
+    Primary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WhisperSize {
+    #[default]
+    Small,
+    Base,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub version: u32,
+    pub language: LanguagePref,
+    pub ui_language: Option<Lang>,
+    pub game: String,
+    pub notes: String,
+    pub harness: HarnessKind,
+    pub claude_model: String,
+    pub history_turns: u32,
+    pub command_template: Vec<String>,
+    pub capture: CaptureMode,
+    pub max_image_side: u32,
+    pub whisper_model: WhisperSize,
+    pub voice_tr: String,
+    pub voice_en: String,
+    pub silence_seconds: f32,
+    pub max_record_seconds: f32,
+    pub input_device: Option<String>,
+    pub developer_mode: bool,
+    pub models_dir: Option<PathBuf>,
+    pub prompt_base: Option<String>,
+    pub prompt_per_game: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            version: SETTINGS_VERSION,
+            language: LanguagePref::Auto,
+            ui_language: None,
+            game: String::new(),
+            notes: String::new(),
+            harness: HarnessKind::ClaudeCode,
+            claude_model: "haiku".into(),
+            history_turns: 4,
+            command_template: Vec::new(),
+            capture: CaptureMode::CursorMonitor,
+            max_image_side: 1280,
+            whisper_model: WhisperSize::Small,
+            voice_tr: "tr_TR-dfki-medium".into(),
+            voice_en: "en_US-lessac-medium".into(),
+            silence_seconds: 1.2,
+            max_record_seconds: 15.0,
+            input_device: None,
+            developer_mode: false,
+            models_dir: None,
+            prompt_base: None,
+            prompt_per_game: BTreeMap::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Missing file gives defaults; missing keys get defaults; unknown keys are ignored.
+    pub fn load(path: &Path) -> Result<Settings, CoreError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let mut s: Settings = serde_json::from_str(&text)?;
+                s.version = SETTINGS_VERSION; // v1 is the only version so far
+                Ok(s)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Writes atomically: temp file in the same folder, then rename.
+    pub fn save(&self, path: &Path) -> Result<(), CoreError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    #[test]
+    fn settings_defaults_when_file_missing() {
+        let s = Settings::load(Path::new("/nonexistent/x.json")).unwrap();
+        assert_eq!(s.claude_model, "haiku");
+        assert_eq!(s.history_turns, 4);
+        assert_eq!(s.max_image_side, 1280);
+        assert_eq!(s.whisper_model, WhisperSize::Small);
+    }
+    #[test]
+    fn settings_roundtrip_and_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"version":1,"game":"Elden Ring","unknown_key":5}"#).unwrap();
+        let mut s = Settings::load(&p).unwrap();
+        assert_eq!(s.game, "Elden Ring");
+        assert_eq!(s.history_turns, 4);
+        s.claude_model = "sonnet".into();
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).unwrap().claude_model, "sonnet");
+    }
+    #[test]
+    fn models_dir_defaults_under_data_dir() {
+        let s = Settings::default();
+        assert!(crate::paths::models_dir(&s).ends_with("models"));
+    }
+}
