@@ -9,3 +9,4 @@ pub mod tts;
 pub mod harness;
 pub mod prompt;
 pub mod capture;
+pub mod orchestrator;
