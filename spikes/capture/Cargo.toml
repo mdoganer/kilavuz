@@ -1,9 +1,0 @@
-[package]
-name = "spike-capture"
-version = "0.0.0"
-edition = "2021"
-
-[workspace]
-
-[dependencies]
-xcap = "0.9"
