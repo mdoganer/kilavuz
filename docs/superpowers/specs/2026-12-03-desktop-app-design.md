@@ -1,11 +1,14 @@
-# Game Assistant desktop app: design
+# Kılavuz desktop app: design
 
 Date: 2026-12-03 · Status: draft, awaiting approval
+
+**Name:** Kılavuz ("guide"). Display name `Kılavuz`; ASCII `kilavuz` for the binary,
+package, config and data folders; app identifier `app.kilavuz.desktop`.
 
 ## 1. Intent
 
 Turn the working Linux prototype (Python service in `src/game_assistant/`) into a
-lightweight, installable desktop app for **Windows and Linux** that the author uses
+lightweight, installable desktop app, **Kılavuz**, for **Windows and Linux** that the author uses
 daily and can publish for friends.
 
 The user presses a hotkey and asks a spoken question about the game on screen. The
@@ -26,6 +29,9 @@ Two audiences, **one app**:
 - G4. Pick harness and model, and change settings, in a GUI. Settings apply without restarting the app.
 - G5. Developer mode exposes every setting, custom harness commands, per-game prompts, and a live log.
 - G6. Same behaviour on Windows 10/11, Linux X11 and Linux Wayland (KDE, GNOME).
+- G8. **Turkish and English** from day one:
+  - **Speech:** questions are understood and answers spoken in Turkish or English.
+  - **App screens:** in Turkish and English, chosen from the OS language and changeable in Settings.
 - G7. Keep the prototype's learned behaviour: high-pass mic filter, silence and hallucination rejection, a persistent harness session with bounded follow-up history, and no tools for the model.
 
 ## 3. Non-goals (v1)
@@ -103,8 +109,13 @@ One Tauri process. The Rust backend owns all logic; the web UI is only a view an
   - Ends on 1.2 s of silence after speech, a 15 s max, or 6 s with no speech.
   - Exposes `spoke`, the levels, and a live meter for the UI.
   - Beeps are generated in code.
-- **`stt`**: sherpa-onnx offline Whisper (`base.en` default; `tiny`, `small`, multilingual selectable). The hallucination filter is ported from `audio.py`.
+- **`stt`**: sherpa-onnx offline Whisper.
+  - Defaults: the **multilingual** model (Turkish needs it), `small` int8 by default for Turkish accuracy, with `base` offered as the "light" choice in the wizard.
+  - Language setting: Auto / Türkçe / English. Auto lets Whisper detect it; a fixed language is faster and more accurate.
+  - The hallucination filter is ported from `audio.py`, with Turkish phrases added (e.g. "Altyazı M.K.", "İzlediğiniz için teşekkürler"); the list is extended from real tests.
 - **`tts`**: sherpa-onnx VITS/Piper voices. Plays sentence by sentence and can be interrupted.
+  - Ships a voice manifest with at least one Turkish voice (`tr_TR-dfki-medium` or `tr_TR-fahrettin-medium`) and one English voice (`en_US-lessac-medium`).
+  - The voice used follows the answer's language (simple detection: Turkish-only letters / stop words), so a Turkish answer is never read by the English voice.
 - **`harness`**:
   - Trait: `status() -> {installed, version, signed_in, account_label}`, `install()`, `sign_in()`, `sign_out()`, `models() -> Vec<ModelChoice>`, `ask(image_jpeg, question, ctx) -> Result<String>`, `reset()`, `shutdown()`.
   - `ClaudeCode` ports `ClaudeCodeBrain`: a persistent stream-json child process, warmed at start, restarted after `history_turns`, and retried once if it dies. 90 s timeout. Runs in an empty app-owned working directory.
@@ -136,7 +147,7 @@ On Windows, child processes get `CREATE_NO_WINDOW` so no console windows flash.
 ### 8.1 First-run wizard (Simple mode)
 1. **Welcome:** what it does, and that it only looks at your screen when you press the hotkey.
 2. **Microphone:** pick a device. A live level meter and a "say something" check; warns if the mic is muted or silent.
-3. **Voice and language:** pick a voice (with a play-sample button) and a language. Downloads the speech models with a progress bar.
+3. **Language and voice:** Türkçe / English / both. Pick a voice per language (with a play-sample button) and a speech model size (Recommended / Light). Downloads the models with a progress bar.
 4. **AI:** a card for Claude Code. "Needs a Claude Pro or Max subscription."
    - Not installed: **Install** button (runs the official installer, shows progress or errors).
    - Not signed in: **Sign in** button (runs `claude auth login`, which opens the browser; the app polls `auth status`).
@@ -183,6 +194,7 @@ Every failure is spoken briefly **and** shown in the popup and log:
 - **A second app instance** focuses the first (`tauri-plugin-single-instance`).
 
 ## 10. Testing
+- **Language:** fixture recordings in Turkish and English, including Turkish game vocabulary.
 - **Rust unit tests:**
   - high-pass filter (DC removal)
   - VAD and energy decisions on recorded fixtures: silence, speech, the author's offset-mic recording
@@ -200,6 +212,16 @@ Every failure is spoken briefly **and** shown in the popup and log:
 - Whether the official installer URLs or commands are still current at build time; never hard-code an unverified URL.
 - Code signing for Windows (SmartScreen warnings); for friends, unsigned is acceptable in v1, and this is documented.
 - Icon and branding.
+- UI strings live in `locales/tr.json` and `locales/en.json` from the start; no hard-coded UI text.
+
+## 13. Calls made without the user (check these)
+- **Default hotkey:** Ctrl+Shift+G, hold-to-talk where supported, otherwise press-to-toggle.
+- **Answers:** a small corner popup plus speech, never an in-game overlay.
+- **Turkish speech default:** Whisper `small` multilingual; heavier, but `base` is noticeably weak for Turkish.
+- **Prompt language:** the system prompt tells the model to answer in the language of the question.
+- **Windows installer:** unsigned in v1 (SmartScreen will warn; documented).
+- **Publishing:** GitHub Releases for downloads and the auto-updater; repo visibility and license still to be decided by the user.
+- **macOS:** not built in v1.
 
 ## 12. Milestones (for the plan)
 1. **Spikes:** sherpa-onnx STT, TTS and VAD in Rust on Linux + Windows; `xcap` on Wayland; GlobalShortcuts portal press and release.
