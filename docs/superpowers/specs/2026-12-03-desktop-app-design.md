@@ -29,10 +29,10 @@ Two audiences, **one app**:
 - G4. Pick harness and model, and change settings, in a GUI. Settings apply without restarting the app.
 - G5. Developer mode exposes every setting, custom harness commands, per-game prompts, and a live log.
 - G6. Same behaviour on Windows 10/11, Linux X11 and Linux Wayland (KDE, GNOME).
+- G7. Keep the prototype's learned behaviour: high-pass mic filter, silence and hallucination rejection, a persistent harness session with bounded follow-up history, and no tools for the model.
 - G8. **Turkish and English** from day one:
   - **Speech:** questions are understood and answers spoken in Turkish or English.
   - **App screens:** in Turkish and English, chosen from the OS language and changeable in Settings.
-- G7. Keep the prototype's learned behaviour: high-pass mic filter, silence and hallucination rejection, a persistent harness session with bounded follow-up history, and no tools for the model.
 
 ## 3. Non-goals (v1)
 - Free and local AI options (Gemini CLI free tier, Ollama, etc.). Planned next. The harness design must make them a drop-in addition, but v1 ships Claude Code only (plus the Developer-mode custom command).
