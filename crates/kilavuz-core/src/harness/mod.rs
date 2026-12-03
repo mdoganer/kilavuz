@@ -53,3 +53,4 @@ pub trait Harness: Send {
     fn reset(&mut self);
     fn shutdown(&mut self);
 }
+pub mod command;
