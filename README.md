@@ -1,0 +1,40 @@
+# Game Assistant
+
+A background voice assistant for games. Press a hotkey and ask a question out loud. It takes one
+screenshot, transcribes your question on this machine, sends both to **Claude Code** (your
+subscription, no API key), and reads the answer aloud.
+
+Nothing runs between questions: no screen streaming and no per-minute cost.
+
+## Anti-cheat safety
+It runs as a separate user process. It never injects into the game, reads game memory, adds an
+overlay, or sends input. Screenshots come from the KDE compositor (Spectacle), the same way
+OBS or Discord capture the screen. Check each game's rules on outside help in competitive play.
+
+## Setup
+```sh
+uv sync
+uv run python -m piper.download_voices --download-dir models en_US-lessac-medium
+.venv/bin/game-assistant install      # systemd user service, starts with your desktop
+```
+Then bind the hotkey: **System Settings → Keyboard → Shortcuts → Add New → Application →
+"Game Assistant: Talk"**, and pick a key.
+
+## Use
+- **Hotkey**: beep, then ask. It sends when you stop talking, or when you press the key again.
+  Press the key while it is talking to cut it off.
+- `game-assistant game "Elden Ring"`: tell it which game you're playing.
+- `game-assistant ask "what does this item do?"`: ask by typing instead of speaking.
+- `game-assistant reset | stop | status`
+- Logs: `journalctl --user -u game-assistant -f`
+
+## Config
+`~/.config/game-assistant/config.toml`. Settings include the model (`haiku` / `sonnet` / `opus`),
+follow-up memory, whisper model/language, voice, and capture mode. `backend = "command"` runs
+another harness CLI instead, e.g. Gemini CLI: `command_template = ["gemini", "-p", "@{image} {prompt}"]`.
+Run `systemctl --user restart game-assistant` after editing.
+
+## Pipeline
+hotkey → `toggle` over a Unix socket → Spectacle screenshot + mic recording (stops on silence)
+→ faster-whisper (local) → one persistent `claude -p --input-format stream-json` session
+(no tools, no MCP, no saved history) → Piper TTS (local) + desktop notification.
