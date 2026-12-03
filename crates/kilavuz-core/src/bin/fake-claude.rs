@@ -1,0 +1,45 @@
+//! Test double for Claude Code's headless stream-json mode. Not shipped to users.
+//! FAKE_CLAUDE_MODE: (unset) echo | die_after=N | hang | auth_error
+use std::io::{BufRead, Write};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|a| a == "--version").unwrap_or(false) {
+        println!("9.9.9 (fake)");
+        return;
+    }
+    if args.len() >= 2 && args[0] == "auth" && args[1] == "status" {
+        println!(r#"{{"loggedIn":true,"authMethod":"fake"}}"#);
+        return;
+    }
+    let mode = std::env::var("FAKE_CLAUDE_MODE").unwrap_or_default();
+    let die_after: Option<u32> = mode.strip_prefix("die_after=").and_then(|n| n.parse().ok());
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let mut turns = 0u32;
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if v["type"] != "user" {
+            continue;
+        }
+        turns += 1;
+        writeln!(out, r#"{{"type":"system","subtype":"init"}}"#).unwrap();
+        let result = match mode.as_str() {
+            "hang" => {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                return;
+            }
+            "auth_error" => serde_json::json!({"type":"result","is_error":true,"result":"OAuth token has expired"}),
+            _ => {
+                let q = v["message"]["content"][1]["text"].as_str().unwrap_or("");
+                serde_json::json!({"type":"result","is_error":false,"result":format!("echo: {q} #{turns}")})
+            }
+        };
+        writeln!(out, "{result}").unwrap();
+        out.flush().unwrap();
+        if die_after == Some(turns) {
+            return;
+        }
+    }
+}
