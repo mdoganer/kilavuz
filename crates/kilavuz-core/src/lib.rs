@@ -10,3 +10,4 @@ pub mod harness;
 pub mod prompt;
 pub mod capture;
 pub mod orchestrator;
+pub mod models;

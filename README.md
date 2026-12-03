@@ -38,3 +38,21 @@ Run `systemctl --user restart game-assistant` after editing.
 hotkey → `toggle` over a Unix socket → Spectacle screenshot + mic recording (stops on silence)
 → faster-whisper (local) → one persistent `claude -p --input-format stream-json` session
 (no tools, no MCP, no saved history) → Piper TTS (local) + desktop notification.
+
+## Kılavuz Rust core (in progress)
+
+The cross-platform rewrite lives in `crates/kilavuz-core` (design: `docs/superpowers/specs/2026-12-03-desktop-app-design.md`).
+Until the desktop app exists, `kilavuz-cli` runs the whole loop from a terminal:
+
+```sh
+cargo build --release
+./target/release/kilavuz-cli doctor          # microphones, models, Claude Code status
+./target/release/kilavuz-cli models          # download speech models (~530 MB, checksummed)
+./target/release/kilavuz-cli say "Merhaba!"  # Turkish or English voice, picked automatically
+./target/release/kilavuz-cli listen          # record one question and print it
+./target/release/kilavuz-cli ask "Ekranda ne var?"   # typed question about the screen
+./target/release/kilavuz-cli run             # Enter = talk / send / stop, q = quit
+```
+
+Settings: `~/.config/kilavuz/settings.json` (Linux) or `%APPDATA%\kilavuz\config\settings.json` (Windows).
+Tests: `cargo test --workspace`; with models downloaded, `cargo test --workspace -- --include-ignored`.

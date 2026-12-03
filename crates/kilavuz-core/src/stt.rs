@@ -127,8 +127,8 @@ mod tests {
     #[test]
     fn short_audio_gives_empty_text_without_model() {
         // < 0.3 s never reaches the model
-        assert_eq!(too_short(&vec![0.0; 4000]), true);
-        assert_eq!(too_short(&vec![0.0; 4800]), false);
+        assert!(too_short(&vec![0.0; 4000]));
+        assert!(!too_short(&vec![0.0; 4800]));
     }
 
     fn models() -> std::path::PathBuf {

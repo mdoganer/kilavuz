@@ -1,9 +1,0 @@
-[package]
-name = "spike-sherpa"
-version = "0.0.0"
-edition = "2021"
-
-[workspace]
-
-[dependencies]
-sherpa-onnx = "=1.13.8"
