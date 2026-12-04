@@ -1,0 +1,80 @@
+// Typed wrappers around the Rust commands and the one event stream.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Lang = "tr" | "en";
+export type State = "idle" | "listening" | "thinking" | "speaking";
+
+export interface Settings {
+  version: number;
+  language: "auto" | Lang;
+  ui_language: Lang | null;
+  game: string;
+  notes: string;
+  harness: "claude_code" | "command";
+  claude_model: string;
+  history_turns: number;
+  command_template: string[];
+  capture: "cursor_monitor" | "primary";
+  max_image_side: number;
+  whisper_model: "small" | "base";
+  voice_tr: string;
+  voice_en: string;
+  silence_seconds: number;
+  max_record_seconds: number;
+  input_device: string | null;
+  developer_mode: boolean;
+  models_dir: string | null;
+  prompt_base: string | null;
+  prompt_per_game: Record<string, string>;
+  hotkey: string;
+  talk_mode: "hold" | "toggle";
+  show_popup: boolean;
+  start_with_computer: boolean;
+  recent_games: string[];
+}
+
+export interface HarnessStatus { installed: boolean; program: string | null; version: string | null; signed_in: boolean | null }
+export interface HotkeyStatus { active: boolean; backend: string; accel: string; error: string | null }
+export interface ModelChoice { id: string; label: string }
+export type Readiness =
+  | { kind: "ready" }
+  | { kind: "models_missing"; detail: string[] }
+  | { kind: "failed"; detail: string };
+
+export interface StatusDto {
+  state: State;
+  readiness: Readiness;
+  harness: HarnessStatus | null;
+  hotkey: HotkeyStatus;
+  ui_lang: Lang;
+  models: ModelChoice[];
+}
+
+export interface UserError { code: string; detail?: string }
+export type UiEvent =
+  | { kind: "state"; state: State }
+  | { kind: "level"; level: number }
+  | { kind: "heard"; text: string }
+  | { kind: "answer"; question: string; answer: string }
+  | { kind: "error"; error: UserError }
+  | { kind: "setup_needed" }
+  | { kind: "download"; model: string; done: number; total: number }
+  | { kind: "hotkey"; status: HotkeyStatus }
+  | { kind: "harness"; status: HarnessStatus };
+
+export const getSettings = () => invoke<Settings>("get_settings");
+export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
+export const getStatus = () => invoke<StatusDto>("get_status");
+export const listMics = () => invoke<string[]>("list_mics");
+export const listVoices = (lang: Lang) => invoke<string[]>("list_voices", { lang });
+export const talk = (pressed: boolean) => invoke<void>("talk", { pressed });
+export const stop = () => invoke<void>("stop");
+export const askText = (question: string) => invoke<void>("ask_text", { question });
+export const downloadModels = () => invoke<void>("download_models");
+export const saySample = (lang: Lang) => invoke<void>("say_sample", { lang });
+export const validateHotkey = (hotkey: string) => invoke<string>("validate_hotkey", { hotkey });
+
+export function onEvent(cb: (e: UiEvent) => void): Promise<UnlistenFn> {
+  return listen<UiEvent>("kilavuz://event", (msg) => cb(msg.payload));
+}

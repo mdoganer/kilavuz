@@ -143,8 +143,8 @@ pub struct AppState {
     pub readiness: Readiness,
     pub pending_rebuild: bool,
     pub hotkey: HotkeyStatus,
-    /// Cached: asking the harness runs its CLI, which can take seconds.
-    pub harness_status: HarnessStatus,
+    /// Cached: asking the harness runs its CLI, which can take seconds. None until checked.
+    pub harness_status: Option<HarnessStatus>,
     make: PartsFactory,
     events: Sender<Event>,
     ui: UiEmitter,
@@ -162,7 +162,7 @@ impl AppState {
             readiness: Readiness::Ready,
             pending_rebuild: false,
             hotkey,
-            harness_status: HarnessStatus::default(),
+            harness_status: None,
             make,
             events,
             ui: Arc::new(|_| {}),

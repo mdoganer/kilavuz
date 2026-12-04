@@ -17,7 +17,19 @@ fn main() {
             commands::stop,
             commands::ask_text,
             commands::download_models,
+            commands::list_voices,
+            commands::say_sample,
+            commands::validate_hotkey,
         ])
+        .on_window_event(|window, event| {
+            // Closing the main window hides it to the tray; only tray → Quit exits.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             let (mut st, rx) = AppState::load();
             let handle = app.handle().clone();
