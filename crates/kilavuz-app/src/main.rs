@@ -1,12 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kilavuz_app::{commands, events, hotkey, popup, state::AppState, tray};
+use kilavuz_app::state::Readiness;
+use kilavuz_app::{commands, events, hotkey, popup, start_hidden, state::AppState, tray, HIDDEN_FLAG};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
 
 fn main() {
     popup::use_xwayland_if_available();
+    let hidden = start_hidden(&std::env::args().collect::<Vec<_>>());
     let app = tauri::Builder::default()
+        // First: a second launch only brings the running app's window forward.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::open_main(app)))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![HIDDEN_FLAG])))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -32,7 +37,7 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let (mut st, rx) = AppState::load();
             let handle = app.handle().clone();
             st.set_ui_emitter(Arc::new(move |e| events::emit(&handle, e)));
@@ -44,7 +49,10 @@ fn main() {
             hotkey::install(app.handle(), &settings);
 
             tray::build(app.handle())?;
-            app.get_webview_window("main").unwrap().show()?;
+            let ready = app.state::<Mutex<AppState>>().lock().unwrap().readiness == Readiness::Ready;
+            if !hidden || !ready {
+                tray::open_main(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

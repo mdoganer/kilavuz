@@ -43,6 +43,12 @@ pub fn save_settings(app: AppHandle, state: St, settings: Settings) -> Result<()
     if old.harness != new.harness || old.command_template != new.command_template {
         refresh_harness_status(&app);
     }
+    if old.start_with_computer != new.start_with_computer {
+        use tauri_plugin_autostart::ManagerExt;
+        let launcher = app.autolaunch();
+        let r = if new.start_with_computer { launcher.enable() } else { launcher.disable() };
+        r.map_err(|e| e.to_string())?;
+    }
     if old.hotkey != new.hotkey || old.talk_mode != new.talk_mode {
         crate::hotkey::install(&app, &new);
     }

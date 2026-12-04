@@ -56,3 +56,19 @@ cargo build --release
 
 Settings: `~/.config/kilavuz/settings.json` (Linux) or `%APPDATA%\kilavuz\config\settings.json` (Windows).
 Tests: `cargo test --workspace`; with models downloaded, `cargo test --workspace -- --include-ignored`.
+
+## Kılavuz desktop app (in progress)
+
+`crates/kilavuz-app` (Tauri 2) with the web UI in `ui/`: a tray icon that changes colour by state, a global hotkey (default Ctrl+Shift+G; hold to talk, or toggle), a main window with a simple settings view in Turkish and English, and an answer popup.
+
+```sh
+cd ui
+npm install
+npm run tauri dev        # development build with live reload
+```
+
+On Linux the tray needs `libayatana-appindicator` (Arch: `sudo pacman -S libayatana-appindicator`; Debian/Ubuntu: `sudo apt install libayatana-appindicator3-1`).
+
+Linux Wayland notes:
+- The hotkey uses the desktop's GlobalShortcuts portal. On first start KDE asks you to approve the shortcut. To find the app, the portal needs `~/.local/share/applications/app.kilavuz.desktop.desktop`, which Kılavuz writes itself.
+- With XWayland available, Kılavuz runs its windows under X11 (`GDK_BACKEND=x11`), so the popup can sit in a corner without taking focus. Set `GDK_BACKEND` yourself to override this.
