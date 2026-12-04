@@ -1,0 +1,13 @@
+{
+  "state.idle": "Ready",
+  "state.listening": "Listening",
+  "state.thinking": "Thinking",
+  "state.speaking": "Speaking",
+  "tray.talk": "Talk",
+  "tray.stop": "Stop",
+  "tray.game": "Game",
+  "tray.no_games": "No games yet",
+  "tray.open": "Open Kılavuz",
+  "tray.pause": "Pause hotkey",
+  "tray.quit": "Quit"
+}

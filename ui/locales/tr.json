@@ -1,0 +1,13 @@
+{
+  "state.idle": "Hazır",
+  "state.listening": "Dinliyor",
+  "state.thinking": "Düşünüyor",
+  "state.speaking": "Konuşuyor",
+  "tray.talk": "Konuş",
+  "tray.stop": "Durdur",
+  "tray.game": "Oyun",
+  "tray.no_games": "Henüz oyun yok",
+  "tray.open": "Kılavuz'u aç",
+  "tray.pause": "Kısayolu duraklat",
+  "tray.quit": "Çık"
+}

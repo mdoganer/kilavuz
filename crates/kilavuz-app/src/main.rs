@@ -1,9 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kilavuz_app::{commands, events, hotkey, state::AppState};
+use kilavuz_app::{commands, events, hotkey, state::AppState, tray};
 use std::sync::{Arc, Mutex};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, RunEvent};
 
 fn main() {
@@ -31,15 +29,7 @@ fn main() {
             let settings = app.state::<Mutex<AppState>>().lock().unwrap().settings.clone();
             hotkey::install(app.handle(), &settings);
 
-            // Temporary tray until Task 5
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&quit])?;
-            TrayIconBuilder::new()
-                .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-idle.png"))?)
-                .tooltip("Kılavuz")
-                .menu(&menu)
-                .on_menu_event(|app, e| if e.id() == "quit" { app.exit(0) })
-                .build(app)?;
+            tray::build(app.handle())?;
             app.get_webview_window("main").unwrap().show()?;
             Ok(())
         })
