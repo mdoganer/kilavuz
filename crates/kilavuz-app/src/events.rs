@@ -58,10 +58,21 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
     std::thread::spawn(move || {
         for e in rx {
             let idle = e == Event::State(State::Idle);
+            let tray_change = match &e {
+                Event::State(_) => Some(false),
+                Event::Error(_) => Some(true),
+                _ => None,
+            };
             emit(&app, UiEvent::Core(e));
             if idle {
                 if let Some(st) = app.try_state::<Mutex<AppState>>() {
                     st.lock().unwrap().on_idle();
+                }
+            }
+            if let Some(error) = tray_change {
+                if app.try_state::<Mutex<AppState>>().is_some() {
+                    crate::tray::show_state(&app, crate::tray::current_look(&app, error));
+                    crate::tray::refresh_menu(&app);
                 }
             }
         }

@@ -99,10 +99,7 @@ pub fn prompt_ctx(s: &Settings) -> PromptContext {
 
 /// UI and spoken-error language: the setting, else the OS locale, else English.
 pub fn ui_lang(s: &Settings) -> Lang {
-    s.ui_language.unwrap_or_else(|| match sys_locale::get_locale() {
-        Some(l) if l.to_lowercase().starts_with("tr") => Lang::Tr,
-        _ => Lang::En,
-    })
+    s.ui_language.unwrap_or_else(crate::i18n::system_ui_lang)
 }
 
 fn talk_mode(s: &Settings) -> TalkMode {
