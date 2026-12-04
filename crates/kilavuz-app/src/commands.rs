@@ -1,0 +1,134 @@
+//! What the UI can call. Every command returns quickly; slow work runs on threads.
+
+use crate::events::{emit, UiEvent};
+use crate::hotkey::HotkeyStatus;
+use crate::state::{harness_for, AppState, Readiness};
+use kilavuz_core::error::UserError;
+use kilavuz_core::harness::{HarnessStatus, ModelChoice};
+use kilavuz_core::lang::Lang;
+use kilavuz_core::models;
+use kilavuz_core::orchestrator::{Event, Input, State};
+use kilavuz_core::paths;
+use kilavuz_core::settings::Settings;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+type St<'a> = tauri::State<'a, Mutex<AppState>>;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StatusDto {
+    pub state: State,
+    pub readiness: Readiness,
+    pub harness: HarnessStatus,
+    pub hotkey: HotkeyStatus,
+    pub ui_lang: Lang,
+    pub models: Vec<ModelChoice>,
+}
+
+#[tauri::command]
+pub fn get_settings(state: St) -> Settings {
+    state.lock().unwrap().settings.clone()
+}
+
+#[tauri::command]
+pub fn save_settings(app: AppHandle, state: St, settings: Settings) -> Result<(), String> {
+    let harness_changed = {
+        let mut st = state.lock().unwrap();
+        let old = st.settings.clone();
+        st.apply_settings(settings)?;
+        old.harness != st.settings.harness || old.command_template != st.settings.command_template
+    };
+    if harness_changed {
+        refresh_harness_status(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_status(state: St) -> StatusDto {
+    let st = state.lock().unwrap();
+    StatusDto {
+        state: st.state(),
+        readiness: st.readiness.clone(),
+        harness: st.harness_status.clone(),
+        hotkey: st.hotkey.clone(),
+        ui_lang: st.ui_lang(),
+        models: harness_for(&st.settings).models(),
+    }
+}
+
+#[tauri::command]
+pub fn list_mics() -> Vec<String> {
+    crate::mics::list()
+}
+
+#[tauri::command]
+pub fn talk(state: St, pressed: bool) {
+    state.lock().unwrap().input(if pressed { Input::Press } else { Input::Release });
+}
+
+#[tauri::command]
+pub fn stop(state: St) {
+    state.lock().unwrap().input(Input::Stop);
+}
+
+#[tauri::command]
+pub fn ask_text(state: St, question: String) {
+    state.lock().unwrap().input(Input::AskText(question));
+}
+
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
+
+/// Downloads every missing speech model, reporting progress, then starts the loop.
+#[tauri::command]
+pub fn download_models(app: AppHandle, state: St) -> Result<(), String> {
+    if DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Ok(()); // already running
+    }
+    let settings = state.lock().unwrap().settings.clone();
+    std::thread::spawn(move || {
+        let dir = paths::models_dir(&settings);
+        let mut failed = None;
+        for m in models::required(&settings) {
+            if models::install_path(m, &dir).exists() {
+                continue;
+            }
+            let last = std::cell::Cell::new(Instant::now() - Duration::from_secs(1));
+            let progress = |done: u64, total: u64| {
+                if last.get().elapsed() >= Duration::from_millis(200) || done == total {
+                    last.set(Instant::now());
+                    emit(&app, UiEvent::Download { model: m.id.to_string(), done, total });
+                }
+            };
+            if let Err(e) = models::ensure(m, &dir, &progress) {
+                failed = Some(format!("{}: {e}", m.id));
+                break;
+            }
+        }
+        let st = app.state::<Mutex<AppState>>();
+        let mut st = st.lock().unwrap();
+        match failed {
+            Some(e) => {
+                st.readiness = Readiness::Failed(e.clone());
+                emit(&app, UiEvent::Core(Event::Error(UserError::Other(e))));
+            }
+            None => st.rebuild_checked(),
+        }
+        emit(&app, UiEvent::Core(Event::State(st.state())));
+        DOWNLOADING.store(false, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+/// Asks the harness CLI whether it is installed and signed in, off the UI thread.
+pub fn refresh_harness_status(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let settings = app.state::<Mutex<AppState>>().lock().unwrap().settings.clone();
+        let status = harness_for(&settings).status();
+        app.state::<Mutex<AppState>>().lock().unwrap().harness_status = status.clone();
+        emit(&app, UiEvent::Harness(status));
+    });
+}
