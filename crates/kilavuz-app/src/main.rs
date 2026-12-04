@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kilavuz_app::{commands, events, hotkey, state::AppState, tray};
+use kilavuz_app::{commands, events, hotkey, popup, state::AppState, tray};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
 
 fn main() {
+    popup::use_xwayland_if_available();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -20,6 +21,7 @@ fn main() {
             commands::list_voices,
             commands::say_sample,
             commands::validate_hotkey,
+            popup::hide_popup,
         ])
         .on_window_event(|window, event| {
             // Closing the main window hides it to the tray; only tray → Quit exits.

@@ -63,6 +63,7 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
                 Event::Error(_) => Some(true),
                 _ => None,
             };
+            crate::popup::on_event(&app, &e);
             emit(&app, UiEvent::Core(e));
             if idle {
                 if let Some(st) = app.try_state::<Mutex<AppState>>() {
