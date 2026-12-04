@@ -34,14 +34,17 @@ pub fn get_settings(state: St) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, state: St, settings: Settings) -> Result<(), String> {
-    let harness_changed = {
+    let (old, new) = {
         let mut st = state.lock().unwrap();
         let old = st.settings.clone();
         st.apply_settings(settings)?;
-        old.harness != st.settings.harness || old.command_template != st.settings.command_template
+        (old, st.settings.clone())
     };
-    if harness_changed {
+    if old.harness != new.harness || old.command_template != new.command_template {
         refresh_harness_status(&app);
+    }
+    if old.hotkey != new.hotkey || old.talk_mode != new.talk_mode {
+        crate::hotkey::install(&app, &new);
     }
     Ok(())
 }
