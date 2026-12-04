@@ -2,7 +2,7 @@
 
 use super::process::{command, default_extra_dirs, resolve_program, run_with_timeout};
 use super::protocol::{parse_line, user_message, Event};
-use super::{Harness, HarnessError, HarnessStatus, ModelChoice};
+use super::{Harness, HarnessError, HarnessStatus, ModelChoice, Usage};
 use crate::prompt::{system_prompt, PromptContext};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -83,12 +83,14 @@ pub struct ClaudeCode {
     env: Vec<(String, String)>,
     session: Option<Session>,
     turns: u32,
+    /// The last `rate_limit_event` seen.
+    usage: Option<Usage>,
 }
 
 impl ClaudeCode {
     /// `program: None` looks for `claude` on PATH and in the usual install folders.
     pub fn new(program: Option<PathBuf>, model: String, history_turns: u32, timeout: Duration, ctx: PromptContext) -> ClaudeCode {
-        ClaudeCode { program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0 }
+        ClaudeCode { program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, usage: None }
     }
 
     /// Extra environment for the child process (used by tests to steer the fake).
@@ -216,6 +218,10 @@ impl ClaudeCode {
                         self.turns += 1;
                         return Attempt::Answer(if is_error { Err(classify_error(&text)) } else { Ok(text) });
                     }
+                    Some(Event::RateLimit(windows)) => {
+                        let read_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                        self.usage = Some(Usage { harness: "claude_code".into(), windows, read_at });
+                    }
                     _ => continue,
                 },
                 Ok(None) | Err(RecvTimeoutError::Disconnected) => return Attempt::Died,
@@ -299,6 +305,10 @@ impl Harness for ClaudeCode {
 
     fn reset(&mut self) {
         self.stop_session();
+    }
+
+    fn usage(&self) -> Option<Usage> {
+        self.usage.clone()
     }
 
     fn shutdown(&mut self) {

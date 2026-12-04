@@ -4,7 +4,7 @@ use crate::events::{emit, UiEvent};
 use crate::hotkey::HotkeyStatus;
 use crate::state::{harness_for, AppState, Readiness};
 use kilavuz_core::error::UserError;
-use kilavuz_core::harness::{HarnessStatus, ModelChoice};
+use kilavuz_core::harness::{process, HarnessStatus, ModelChoice, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, State};
@@ -25,6 +25,9 @@ pub struct StatusDto {
     pub hotkey: HotkeyStatus,
     pub ui_lang: Lang,
     pub models: Vec<ModelChoice>,
+    pub usage: Option<Usage>,
+    /// A `gemini` command is on PATH or in the usual install folders.
+    pub gemini_installed: bool,
 }
 
 #[tauri::command]
@@ -65,6 +68,8 @@ pub fn get_status(state: St) -> StatusDto {
         hotkey: st.hotkey.clone(),
         ui_lang: st.ui_lang(),
         models: harness_for(&st.settings).models(),
+        usage: st.usage.clone(),
+        gemini_installed: process::resolve_program("gemini", &process::default_extra_dirs()).is_some(),
     }
 }
 
@@ -211,4 +216,23 @@ pub fn say_sample(state: St, lang: Lang, voice: Option<String>) -> Result<(), St
 #[tauri::command]
 pub fn validate_hotkey(hotkey: String) -> Result<String, String> {
     crate::hotkey::parse_accelerator(&hotkey).map(|a| a.display())
+}
+
+/// The local question history, newest first (empty if it is unavailable).
+#[tauri::command]
+pub fn list_history(state: St) -> Vec<crate::history::Entry> {
+    let st = state.lock().unwrap();
+    st.history.as_ref().and_then(|h| h.list().ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn delete_history(state: St, id: i64) -> Result<(), String> {
+    let st = state.lock().unwrap();
+    st.history.as_ref().map(|h| h.delete(id).map_err(|e| e.to_string())).unwrap_or(Ok(()))
+}
+
+#[tauri::command]
+pub fn clear_history(state: St) -> Result<(), String> {
+    let st = state.lock().unwrap();
+    st.history.as_ref().map(|h| h.clear().map_err(|e| e.to_string())).unwrap_or(Ok(()))
 }

@@ -21,6 +21,29 @@ pub struct ModelChoice {
     pub label: String,
 }
 
+/// One subscription limit window as the provider reports it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageWindow {
+    /// Provider's name for the window, e.g. Claude's `five_hour` or `seven_day`.
+    pub kind: String,
+    /// Share used, 0.0–1.0.
+    pub used: f32,
+    /// Unix seconds when the window resets.
+    pub resets_at: i64,
+    /// The provider is refusing requests in this window.
+    pub limited: bool,
+}
+
+/// The latest usage reading of one harness's subscription.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Usage {
+    /// Harness id, e.g. `claude_code`.
+    pub harness: String,
+    pub windows: Vec<UsageWindow>,
+    /// Unix seconds when this reading arrived.
+    pub read_at: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum HarnessError {
     #[error("harness not installed")]
@@ -54,5 +77,9 @@ pub trait Harness: Send {
     fn warm(&mut self) {}
     fn reset(&mut self);
     fn shutdown(&mut self);
+    /// The subscription usage seen most recently (Claude reports it with each answer). Default: none.
+    fn usage(&self) -> Option<Usage> {
+        None
+    }
 }
 pub mod command;

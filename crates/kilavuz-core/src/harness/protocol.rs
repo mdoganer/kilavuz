@@ -1,11 +1,14 @@
 //! Claude Code's stream-json protocol: one JSON object per line each way.
 
+use super::UsageWindow;
 use base64::Engine;
 use serde_json::json;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Result { text: String, is_error: bool },
+    /// `rate_limit_event`: the subscription's limit windows (5-hour, weekly…).
+    RateLimit(Vec<UsageWindow>),
     Other,
 }
 
@@ -27,19 +30,64 @@ pub fn user_message(image_jpeg: &[u8], question: &str) -> String {
 
 pub fn parse_line(line: &str) -> Option<Event> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if v.get("type")?.as_str()? == "result" {
-        Some(Event::Result {
+    match v.get("type")?.as_str()? {
+        "result" => Some(Event::Result {
             text: v.get("result").and_then(|r| r.as_str()).unwrap_or("").trim().to_string(),
             is_error: v.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false),
-        })
-    } else {
-        Some(Event::Other)
+        }),
+        "rate_limit_event" => Some(rate_limit(&v).map(Event::RateLimit).unwrap_or(Event::Other)),
+        _ => Some(Event::Other),
     }
+}
+
+/// `rate_limit_info.unifiedWindows`: `{"five_hour": {"utilization", "resetsAt", "status"}, ...}`.
+fn rate_limit(v: &serde_json::Value) -> Option<Vec<UsageWindow>> {
+    let windows = v.get("rate_limit_info")?.get("unifiedWindows")?.as_object()?;
+    let out: Vec<UsageWindow> = windows
+        .iter()
+        .filter_map(|(kind, w)| {
+            Some(UsageWindow {
+                kind: kind.clone(),
+                used: w.get("utilization")?.as_f64()?.clamp(0.0, 1.0) as f32,
+                resets_at: w.get("resetsAt").and_then(|r| r.as_i64()).unwrap_or(0),
+                limited: w.get("status").and_then(|s| s.as_str()) == Some("rejected"),
+            })
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limit_event_gives_usage_windows() {
+        // A real line from Claude Code 2.1 (ids trimmed).
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796421000,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.28,"resetsAt":1796421000,"status":"allowed"},"seven_day":{"utilization":0.07,"resetsAt":1796936400,"status":"allowed"}}},"session_id":"s"}"#;
+        assert_eq!(
+            parse_line(line),
+            Some(Event::RateLimit(vec![
+                UsageWindow { kind: "five_hour".into(), used: 0.28, resets_at: 1796421000, limited: false },
+                UsageWindow { kind: "seven_day".into(), used: 0.07, resets_at: 1796936400, limited: false },
+            ]))
+        );
+    }
+
+    #[test]
+    fn rate_limit_event_without_windows_is_ignored() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour"}}"#;
+        assert_eq!(parse_line(line), Some(Event::Other));
+    }
+
+    #[test]
+    fn rejected_window_is_marked_limited() {
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":5,"status":"rejected"}}}}"#;
+        assert_eq!(
+            parse_line(line),
+            Some(Event::RateLimit(vec![UsageWindow { kind: "five_hour".into(), used: 1.0, resets_at: 5, limited: true }]))
+        );
+    }
 
     #[test]
     fn user_message_roundtrips_turkish() {
