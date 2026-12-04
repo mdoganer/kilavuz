@@ -154,10 +154,11 @@ impl Speaker {
     }
 }
 
-impl Tts for Speaker {
-    fn speak(&self, text: &str, stop: &StopFlag) -> Result<(), CoreError> {
+impl Speaker {
+    /// Speaks `text` in `lang`'s voice, whatever the text looks like. Used where the language is
+    /// known: the English sample says "Kılavuz", whose `ı` would make `detect` pick Turkish.
+    pub fn speak_in(&self, text: &str, lang: Lang, stop: &StopFlag) -> Result<(), CoreError> {
         let text = clean_for_speech(text);
-        let lang = detect(&text);
         for sentence in split_sentences(&text) {
             if stop.is_stopped() {
                 break;
@@ -169,6 +170,12 @@ impl Tts for Speaker {
             play(&samples, rate, stop)?;
         }
         Ok(())
+    }
+}
+
+impl Tts for Speaker {
+    fn speak(&self, text: &str, stop: &StopFlag) -> Result<(), CoreError> {
+        self.speak_in(text, detect(&clean_for_speech(text)), stop)
     }
 }
 

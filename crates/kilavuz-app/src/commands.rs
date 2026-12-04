@@ -168,14 +168,23 @@ pub fn list_voices(lang: Lang) -> Vec<String> {
 
 /// Speaks the locale's sample sentence with the chosen voice (only while idle).
 #[tauri::command]
-pub fn say_sample(state: St, lang: Lang) -> Result<(), String> {
-    let settings = {
+/// Plays the sample sentence in `lang`'s voice: `voice` if given (the one picked in the settings
+/// drawer, maybe not saved yet), else the saved one.
+pub fn say_sample(state: St, lang: Lang, voice: Option<String>) -> Result<(), String> {
+    let mut settings = {
         let st = state.lock().unwrap();
         if st.state() != State::Idle {
             return Ok(());
         }
         st.settings.clone()
     };
+    // Only known voice ids: the name becomes part of a model path.
+    if let Some(v) = voice.filter(|v| list_voices(lang).contains(v)) {
+        match lang {
+            Lang::Tr => settings.voice_tr = v,
+            Lang::En => settings.voice_en = v,
+        }
+    }
     let text = crate::i18n::t(lang, "voice.sample");
     std::thread::spawn(move || {
         /// Clears the flag however the thread ends, so a later click can retry.
@@ -192,8 +201,7 @@ pub fn say_sample(state: St, lang: Lang) -> Result<(), String> {
             &dir.join(format!("vits-piper-{}", settings.voice_en)),
         );
         if let Ok(sp) = speaker {
-            use kilavuz_core::tts::Tts;
-            let _ = sp.speak(&text, &kilavuz_core::audio::StopFlag::new());
+            let _ = sp.speak_in(&text, lang, &kilavuz_core::audio::StopFlag::new());
         }
     });
     Ok(())
