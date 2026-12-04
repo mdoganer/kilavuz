@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use kilavuz_app::{commands, events, state::AppState};
+use kilavuz_app::{commands, events, hotkey, state::AppState};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -9,6 +9,7 @@ use tauri::{Manager, RunEvent};
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -26,6 +27,9 @@ fn main() {
             app.manage(Mutex::new(st));
             events::start_pump(app.handle().clone(), rx);
             commands::refresh_harness_status(app.handle());
+            hotkey::init(app.handle());
+            let settings = app.state::<Mutex<AppState>>().lock().unwrap().settings.clone();
+            hotkey::install(app.handle(), &settings);
 
             // Temporary tray until Task 5
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
