@@ -7,7 +7,7 @@ use crate::error::UserError;
 use crate::prompt::PromptContext;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct HarnessStatus {
     pub installed: bool,
     pub program: Option<PathBuf>,
@@ -15,7 +15,7 @@ pub struct HarnessStatus {
     pub signed_in: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ModelChoice {
     pub id: String,
     pub label: String,

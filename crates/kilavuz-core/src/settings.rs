@@ -41,6 +41,16 @@ pub enum WhisperSize {
     Base,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TalkModePref {
+    #[default]
+    Hold,
+    Toggle,
+}
+
+pub const RECENT_GAMES_MAX: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -65,6 +75,12 @@ pub struct Settings {
     pub models_dir: Option<PathBuf>,
     pub prompt_base: Option<String>,
     pub prompt_per_game: BTreeMap<String, String>,
+    pub hotkey: String,
+    pub talk_mode: TalkModePref,
+    pub show_popup: bool,
+    pub start_with_computer: bool,
+    /// Most recent first, at most `RECENT_GAMES_MAX`.
+    pub recent_games: Vec<String>,
 }
 
 impl Default for Settings {
@@ -91,6 +107,11 @@ impl Default for Settings {
             models_dir: None,
             prompt_base: None,
             prompt_per_game: BTreeMap::new(),
+            hotkey: "Ctrl+Shift+G".into(),
+            talk_mode: TalkModePref::Hold,
+            show_popup: true,
+            start_with_computer: false,
+            recent_games: Vec::new(),
         }
     }
 }
@@ -107,6 +128,17 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Puts `game` (trimmed) first in the recent list; empty names are ignored.
+    pub fn remember_game(&mut self, game: &str) {
+        let game = game.trim();
+        if game.is_empty() {
+            return;
+        }
+        self.recent_games.retain(|g| g != game);
+        self.recent_games.insert(0, game.to_string());
+        self.recent_games.truncate(RECENT_GAMES_MAX);
     }
 
     /// Writes atomically: temp file in the same folder, then rename.
@@ -149,5 +181,27 @@ mod tests {
     fn models_dir_defaults_under_data_dir() {
         let s = Settings::default();
         assert!(crate::paths::models_dir(&s).ends_with("models"));
+    }
+    #[test]
+    fn new_settings_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.hotkey, "Ctrl+Shift+G");
+        assert_eq!(s.talk_mode, TalkModePref::Hold);
+        assert!(s.show_popup);
+        assert!(!s.start_with_computer);
+        assert!(s.recent_games.is_empty());
+    }
+    #[test]
+    fn remember_game_dedupes_and_caps() {
+        let mut s = Settings::default();
+        for g in ["A", "B", "A", "C", "D", "E", "F", "G", "H", "I"] {
+            s.remember_game(g);
+        }
+        assert_eq!(s.recent_games, vec!["I", "H", "G", "F", "E", "D", "C", "A"]);
+        s.remember_game("  ");
+        assert_eq!(s.recent_games.len(), 8);
+        s.remember_game("  C ");
+        assert_eq!(s.recent_games[0], "C");
+        assert_eq!(s.recent_games.len(), 8);
     }
 }

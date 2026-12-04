@@ -20,7 +20,8 @@ impl Stt for crate::stt::Transcriber {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum State {
     Idle,
     Listening,
@@ -51,6 +52,41 @@ pub enum Event {
     Error(UserError),
 }
 
+/// JSON for the UI: `{"kind": "state"|"level"|"heard"|"answer"|"error", ...}`.
+impl serde::Serialize for Event {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = ser.serialize_map(None)?;
+        match self {
+            Event::State(st) => {
+                m.serialize_entry("kind", "state")?;
+                m.serialize_entry("state", st)?;
+            }
+            Event::Level(l) => {
+                m.serialize_entry("kind", "level")?;
+                m.serialize_entry("level", l)?;
+            }
+            Event::Heard(t) => {
+                m.serialize_entry("kind", "heard")?;
+                m.serialize_entry("text", t)?;
+            }
+            Event::Answer { question, answer } => {
+                m.serialize_entry("kind", "answer")?;
+                m.serialize_entry("question", question)?;
+                m.serialize_entry("answer", answer)?;
+            }
+            Event::Error(e) => {
+                m.serialize_entry("kind", "error")?;
+                m.serialize_entry("error", e)?;
+            }
+        }
+        m.end()
+    }
+}
+
+/// In Toggle mode, a second Press this soon after the turn started is a key bounce.
+pub const TOGGLE_GUARD: std::time::Duration = std::time::Duration::from_millis(300);
+
 pub struct Parts {
     pub capturer: Box<dyn Capturer + Send>,
     pub listener: Box<dyn Listener + Send>,
@@ -77,6 +113,7 @@ struct Inner {
     rec_stop: StopFlag,
     speak_stop: StopFlag,
     cancelled: AtomicBool,
+    turn_started: Mutex<std::time::Instant>,
 }
 
 pub struct Orchestrator {
@@ -102,6 +139,7 @@ impl Orchestrator {
             rec_stop: StopFlag::new(),
             speak_stop: StopFlag::new(),
             cancelled: AtomicBool::new(false),
+            turn_started: Mutex::new(std::time::Instant::now()),
         };
         (Orchestrator { inner: Arc::new(inner) }, rx)
     }
@@ -142,6 +180,7 @@ impl Orchestrator {
                 inner.rec_stop.reset();
                 inner.speak_stop.reset();
                 inner.cancelled.store(false, Ordering::SeqCst);
+                *inner.turn_started.lock().unwrap() = std::time::Instant::now();
                 let w = self.inner.clone();
                 std::thread::spawn(move || w.voice_turn());
             }
@@ -152,7 +191,11 @@ impl Orchestrator {
                 let w = self.inner.clone();
                 std::thread::spawn(move || w.text_turn(q));
             }
-            (State::Listening, Input::Press) if mode == TalkMode::Toggle => inner.rec_stop.stop(),
+            (State::Listening, Input::Press) if mode == TalkMode::Toggle => {
+                if inner.turn_started.lock().unwrap().elapsed() >= TOGGLE_GUARD {
+                    inner.rec_stop.stop();
+                }
+            }
             (State::Listening, Input::Release) if mode == TalkMode::Hold => inner.rec_stop.stop(),
             (State::Listening, Input::Stop) => {
                 inner.cancelled.store(true, Ordering::SeqCst);
@@ -390,6 +433,7 @@ mod tests {
         let (o, rx) = rig.start("q", TalkMode::Toggle);
         o.handle(Input::Press);
         let mut ev = wait_for(&rx, is_state(State::Listening), T);
+        std::thread::sleep(TOGGLE_GUARD);
         o.handle(Input::Press);
         ev.extend(wait_for(&rx, is_state(State::Idle), T));
         assert_eq!(non_level(ev), expected_happy());
@@ -557,5 +601,51 @@ mod tests {
         o.handle(Input::Stop);
         wait_for(&rx, is_state(State::Idle), T);
         assert!(rig.har.questions.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn event_json_shapes() {
+        use serde_json::json;
+        assert_eq!(serde_json::to_value(Event::State(State::Listening)).unwrap(), json!({"kind":"state","state":"listening"}));
+        assert_eq!(serde_json::to_value(Event::Heard("q".into())).unwrap(), json!({"kind":"heard","text":"q"}));
+        assert_eq!(serde_json::to_value(Event::Answer { question: "q".into(), answer: "a".into() }).unwrap(), json!({"kind":"answer","question":"q","answer":"a"}));
+        assert_eq!(serde_json::to_value(Event::Error(UserError::NotSignedIn)).unwrap(), json!({"kind":"error","error":{"code":"not_signed_in"}}));
+        assert_eq!(serde_json::to_value(Event::Error(UserError::Other("x".into()))).unwrap(), json!({"kind":"error","error":{"code":"other","detail":"x"}}));
+    }
+
+    #[test]
+    fn level_event_json() {
+        assert_eq!(serde_json::to_value(Event::Level(0.5)).unwrap(), serde_json::json!({"kind":"level","level":0.5}));
+    }
+
+    #[test]
+    fn toggle_press_within_300ms_is_ignored() {
+        let mut rig = Rig::new();
+        rig.lis.wait_for_stop = true;
+        let (o, rx) = rig.start("q", TalkMode::Toggle);
+        o.handle(Input::Press);
+        wait_for(&rx, is_state(State::Listening), T);
+        std::thread::sleep(Duration::from_millis(50));
+        o.handle(Input::Press); // a bounce: ignored
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(o.state(), State::Listening);
+        std::thread::sleep(Duration::from_millis(250));
+        o.handle(Input::Press);
+        wait_for(&rx, is_state(State::Thinking), T);
+    }
+
+    #[test]
+    fn hold_release_is_not_debounced() {
+        let mut rig = Rig::new();
+        rig.lis = FakeListener::with(Recording { samples: vec![], spoke: false, stats: LevelStats { peak_raw: 0.3, ..Default::default() } });
+        rig.lis.wait_for_stop = true;
+        let (o, rx) = rig.start("q", TalkMode::Hold);
+        o.handle(Input::Press);
+        wait_for(&rx, is_state(State::Listening), T);
+        std::thread::sleep(Duration::from_millis(50));
+        let t = Instant::now();
+        o.handle(Input::Release);
+        let ev = wait_for(&rx, |e| matches!(e, Event::Error(_)), T);
+        assert!(ev.contains(&Event::Error(UserError::NoSpeech)));
+        assert!(t.elapsed() < Duration::from_secs(1), "release took {:?}", t.elapsed());
     }
 }
