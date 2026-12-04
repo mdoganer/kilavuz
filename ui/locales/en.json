@@ -65,5 +65,6 @@
   "error.timeout": "No answer, try again.",
   "error.busy": "Still thinking.",
   "error.other": "Error: {detail}",
-  "voice.sample": "Hello, I'm Kılavuz. Ask me about your game."
+  "voice.sample": "Hello, I'm Kılavuz. Ask me about your game.",
+  "main.send": "Send"
 }

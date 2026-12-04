@@ -35,6 +35,15 @@ pub fn look(state: State, error: bool, hotkey: &str, game: &str, lang: Lang) -> 
     TrayLook { icon: if error { "error" } else { key }, tooltip }
 }
 
+/// The first action item: (locale key, enabled).
+pub fn talk_item(state: State) -> (&'static str, bool) {
+    match state {
+        State::Idle => ("tray.talk", true),
+        State::Listening | State::Speaking => ("tray.stop", true),
+        State::Thinking => ("state.thinking", false),
+    }
+}
+
 fn icon_bytes(name: &str) -> &'static [u8] {
     match name {
         "listening" => include_bytes!("../icons/tray-listening.png"),
@@ -86,8 +95,8 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     };
     // Linux tray icons (appindicator) have no tooltip, so the status line is also the menu's header.
     let status = MenuItem::with_id(app, "status", current_look(app, false).tooltip, false, None::<&str>)?;
-    let talk_label = if state == State::Idle { t(lang, "tray.talk") } else { t(lang, "tray.stop") };
-    let talk = MenuItem::with_id(app, "talk", talk_label, true, None::<&str>)?;
+    let (talk_key, talk_enabled) = talk_item(state);
+    let talk = MenuItem::with_id(app, "talk", t(lang, talk_key), talk_enabled, None::<&str>)?;
     let game = Submenu::with_id(app, "game", t(lang, "tray.game"), true)?;
     if games.is_empty() {
         game.append(&MenuItem::with_id(app, "game-none", t(lang, "tray.no_games"), false, None::<&str>)?)?;
@@ -179,6 +188,14 @@ mod tests {
         assert_eq!(look(State::Listening, false, "Ctrl+Shift+G", "", Lang::En).icon, "listening");
         assert_eq!(look(State::Speaking, false, "Ctrl+Shift+G", "", Lang::En).icon, "speaking");
         assert_eq!(look(State::Thinking, true, "Ctrl+Shift+G", "", Lang::En).icon, "error");
+    }
+    #[test]
+    fn talk_item_follows_state() {
+        assert_eq!(talk_item(State::Idle), ("tray.talk", true));
+        assert_eq!(talk_item(State::Listening), ("tray.stop", true));
+        assert_eq!(talk_item(State::Speaking), ("tray.stop", true));
+        // Nothing can stop a question being answered, so don't offer it.
+        assert_eq!(talk_item(State::Thinking), ("state.thinking", false));
     }
     #[test]
     fn tray_tooltip_text() {

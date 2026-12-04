@@ -18,7 +18,12 @@ function renderState(): void {
   $("state-text").textContent = t(`state.${state}`);
   const key = status.hotkey.accel || settings.hotkey;
   $("hint").textContent = status.hotkey.active ? t(settings.talk_mode === "hold" ? "hint.hold" : "hint.toggle", { key }) : "";
-  $("talk").textContent = state === "idle" ? t(settings.talk_mode === "hold" ? "main.talk" : "main.talk_toggle") : t("tray.stop");
+  const talk = $<HTMLButtonElement>("talk");
+  talk.disabled = state === "thinking";
+  if (state === "idle") talk.textContent = t(settings.talk_mode === "hold" ? "main.talk" : "main.talk_toggle");
+  else if (state === "listening") talk.textContent = t(settings.talk_mode === "hold" ? "main.talk" : "main.send");
+  else if (state === "thinking") talk.textContent = t("state.thinking");
+  else talk.textContent = t("tray.stop");
 }
 
 function renderHotkey(): void {
@@ -99,9 +104,22 @@ function onEvent(e: api.UiEvent): void {
       p.hidden = false;
       p.value = e.total ? e.done / e.total : 0;
       $("models-text").textContent = t("banner.downloading", { model: e.model, pct: Math.floor(p.value * 100) });
-      if (e.done === e.total) void refresh();
       break;
     }
+    case "readiness":
+      // The download finished (or failed): show the outcome and allow another try.
+      status.readiness = e.readiness;
+      $<HTMLButtonElement>("download").disabled = false;
+      $("dl-progress").hidden = true;
+      $("models-text").textContent = t("banner.models");
+      renderReadiness();
+      break;
+    case "settings":
+      settings = e.settings;
+      renderGames();
+      renderState();
+      renderAi();
+      break;
     case "hotkey":
       status.hotkey = e.status;
       renderHotkey();
@@ -115,7 +133,7 @@ function onEvent(e: api.UiEvent): void {
 }
 
 async function saveField(change: Partial<api.Settings>): Promise<void> {
-  settings = { ...settings, ...change };
+  settings = { ...(await api.getSettings()), ...change };
   await api.saveSettings(settings);
   settings = await api.getSettings();
   renderGames();
@@ -125,6 +143,10 @@ function wire(): void {
   const talk = $("talk");
   let holding = false;
   talk.addEventListener("pointerdown", () => {
+    if (state === "speaking") {
+      void api.stop();
+      return;
+    }
     holding = true;
     void api.talk(true);
   });

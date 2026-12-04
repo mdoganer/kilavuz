@@ -98,6 +98,14 @@ pub fn download_models(app: AppHandle, state: St) -> Result<(), String> {
     }
     let settings = state.lock().unwrap().settings.clone();
     std::thread::spawn(move || {
+        /// Clears the flag however the thread ends, so a later click can retry.
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                DOWNLOADING.store(false, Ordering::SeqCst);
+            }
+        }
+        let _done = Done;
         let dir = paths::models_dir(&settings);
         let mut failed = None;
         for m in models::required(&settings) {
@@ -125,8 +133,8 @@ pub fn download_models(app: AppHandle, state: St) -> Result<(), String> {
             }
             None => st.rebuild_checked(),
         }
+        emit(&app, UiEvent::Readiness(st.readiness.clone()));
         emit(&app, UiEvent::Core(Event::State(st.state())));
-        DOWNLOADING.store(false, Ordering::SeqCst);
     });
     Ok(())
 }
@@ -170,6 +178,14 @@ pub fn say_sample(state: St, lang: Lang) -> Result<(), String> {
     };
     let text = crate::i18n::t(lang, "voice.sample");
     std::thread::spawn(move || {
+        /// Clears the flag however the thread ends, so a later click can retry.
+        struct Done;
+        impl Drop for Done {
+            fn drop(&mut self) {
+                DOWNLOADING.store(false, Ordering::SeqCst);
+            }
+        }
+        let _done = Done;
         let dir = paths::models_dir(&settings);
         let speaker = kilavuz_core::tts::Speaker::new(
             &dir.join(format!("vits-piper-{}", settings.voice_tr)),
