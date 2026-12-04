@@ -74,7 +74,8 @@ export const talk = (pressed: boolean) => invoke<void>("talk", { pressed });
 export const stop = () => invoke<void>("stop");
 export const askText = (question: string) => invoke<void>("ask_text", { question });
 export const downloadModels = () => invoke<void>("download_models");
-export const saySample = (lang: Lang) => invoke<void>("say_sample", { lang });
+/** `voice`: play this voice instead of the saved one (the drawer's unsaved pick). */
+export const saySample = (lang: Lang, voice?: string) => invoke<void>("say_sample", { lang, voice: voice ?? null });
 export const validateHotkey = (hotkey: string) => invoke<string>("validate_hotkey", { hotkey });
 
 export function onEvent(cb: (e: UiEvent) => void): Promise<UnlistenFn> {
