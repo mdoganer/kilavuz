@@ -25,6 +25,22 @@
         "height": 520,
         "visible": false,
         "url": "index.html"
+      },
+      {
+        "label": "popup",
+        "title": "Kılavuz",
+        "url": "popup.html",
+        "width": 360,
+        "height": 140,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "resizable": false,
+        "shadow": false
       }
     ],
     "security": {
