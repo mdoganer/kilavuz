@@ -61,7 +61,9 @@ export type UiEvent =
   | { kind: "setup_needed" }
   | { kind: "download"; model: string; done: number; total: number }
   | { kind: "hotkey"; status: HotkeyStatus }
-  | { kind: "harness"; status: HarnessStatus };
+  | { kind: "harness"; status: HarnessStatus }
+  | { kind: "readiness"; readiness: Readiness }
+  | { kind: "settings"; settings: Settings };
 
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });

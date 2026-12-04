@@ -9,11 +9,14 @@ use crate::events::{emit, UiEvent};
 use crate::state::AppState;
 use kilavuz_core::orchestrator::Input;
 use kilavuz_core::settings::{Settings, TalkModePref};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+G";
+
+/// A press while still "down" this long after the last press counts as a new press: some
+/// portals never send the release (Deactivated), which would otherwise kill the hotkey.
+pub const REPRESS_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Accel {
@@ -152,9 +155,14 @@ pub fn install_with(backend: &mut dyn HotkeyBackend, hotkey: &str, on_event: OnH
         Ok(a) => (a, None),
         Err(e) => (parse_accelerator(DEFAULT_HOTKEY).expect("default parses"), Some(e)),
     };
-    let down = Arc::new(AtomicBool::new(false));
+    // (down, when it went down): collapses key auto-repeat, tolerates a missing release.
+    let last = Mutex::new((false, std::time::Instant::now()));
     let dedup: OnHotkey = Arc::new(move |pressed| {
-        if down.swap(pressed, Ordering::SeqCst) != pressed {
+        let mut l = last.lock().unwrap();
+        let repress = pressed && l.0 && l.1.elapsed() >= REPRESS_AFTER;
+        if l.0 != pressed || repress {
+            *l = (pressed, std::time::Instant::now());
+            drop(l);
             on_event(pressed);
         }
     });
@@ -306,6 +314,31 @@ mod tests {
             cb(p);
         }
         assert_eq!(*seen.lock().unwrap(), vec![true, false, true]);
+    }
+
+    #[test]
+    fn press_without_release_still_works_later() {
+        // Some portals send Activated but never Deactivated: a later press must still get through.
+        struct Capture(std::sync::Mutex<Option<OnHotkey>>);
+        impl HotkeyBackend for &Capture {
+            fn bind(&mut self, _: &Accel, cb: OnHotkey) -> Result<(), String> {
+                *self.0.lock().unwrap() = Some(cb);
+                Ok(())
+            }
+            fn unbind(&mut self) {}
+            fn name(&self) -> &'static str {
+                "cap"
+            }
+        }
+        let cap = Capture(Default::default());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        install_with(&mut &cap, "Ctrl+Shift+G", Arc::new(move |p| s2.lock().unwrap().push(p)));
+        let cb = cap.0.lock().unwrap().clone().unwrap();
+        cb(true);
+        std::thread::sleep(REPRESS_AFTER + std::time::Duration::from_millis(50));
+        cb(true);
+        assert_eq!(*seen.lock().unwrap(), vec![true, true]);
     }
 
     #[test]

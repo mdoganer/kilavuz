@@ -208,6 +208,7 @@ impl AppState {
             new.save(p).map_err(|e| e.to_string())?;
         }
         let old = std::mem::replace(&mut self.settings, new);
+        (self.ui)(UiEvent::Settings(Box::new(self.settings.clone())));
         if let Some(o) = &self.orchestrator {
             o.set_mode(talk_mode(&self.settings));
         }
@@ -366,6 +367,22 @@ mod tests {
         st.apply_settings(new).unwrap();
         assert_eq!(fakes.built.load(Ordering::SeqCst), 1);
         assert_eq!(*fakes.models.lock().unwrap(), vec!["sonnet"]);
+    }
+
+    #[test]
+    fn apply_settings_announces_the_new_settings() {
+        let fakes = Fakes::new(Duration::ZERO);
+        let (mut st, _rx) = AppState::with_parts(Settings::default(), fakes.factory());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        st.set_ui_emitter(Arc::new(move |e| s2.lock().unwrap().push(serde_json::to_value(e).unwrap())));
+        let mut new = st.settings.clone();
+        new.game = "B".into();
+        st.apply_settings(new).unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0]["kind"], "settings");
+        assert_eq!(seen[0]["settings"]["game"], "B");
     }
 
     #[test]

@@ -55,8 +55,10 @@ export async function openSettings(settings: api.Settings, status: api.StatusDto
     try {
       const hotkey = await api.validateHotkey(el<HTMLInputElement>("hotkey").value);
       const uiLang = el<HTMLSelectElement>("ui_language").value;
+      // Start from the saved settings, not the copy from when the view opened: the tray may
+      // have changed the game since.
       const next: api.Settings = {
-        ...settings,
+        ...(await api.getSettings()),
         game: el<HTMLInputElement>("game").value.trim(),
         hotkey,
         talk_mode: el<HTMLSelectElement>("talk_mode").value as api.Settings["talk_mode"],

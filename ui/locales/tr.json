@@ -65,5 +65,6 @@
   "error.timeout": "Cevap gelmedi, tekrar dene.",
   "error.busy": "Hâlâ düşünüyorum.",
   "error.other": "Hata: {detail}",
-  "voice.sample": "Merhaba, ben Kılavuz. Oyunun hakkında bana soru sorabilirsin."
+  "voice.sample": "Merhaba, ben Kılavuz. Oyunun hakkında bana soru sorabilirsin.",
+  "main.send": "Gönder"
 }
