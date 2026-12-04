@@ -35,6 +35,19 @@ pub enum UserError {
 }
 
 impl UserError {
+    /// Stable snake_case code the UI keys its messages on.
+    pub fn code(&self) -> &'static str {
+        match self {
+            UserError::NoSpeech => "no_speech",
+            UserError::MicSilent => "mic_silent",
+            UserError::NotSignedIn => "not_signed_in",
+            UserError::HarnessMissing => "harness_missing",
+            UserError::Timeout => "timeout",
+            UserError::Busy => "busy",
+            UserError::Other(_) => "other",
+        }
+    }
+
     pub fn message(&self, lang: Lang) -> String {
         let (tr, en) = match self {
             UserError::NoSpeech => ("Anlayamadım.", "Didn't catch that."),
@@ -61,6 +74,23 @@ impl UserError {
             Lang::Tr => tr.to_string(),
             Lang::En => en.to_string(),
         }
+    }
+}
+
+/// `{"code": "...", "detail"?: "..."}`
+impl serde::Serialize for UserError {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let detail = match self {
+            UserError::Other(d) => Some(d),
+            _ => None,
+        };
+        let mut m = ser.serialize_map(Some(1 + detail.is_some() as usize))?;
+        m.serialize_entry("code", self.code())?;
+        if let Some(d) = detail {
+            m.serialize_entry("detail", d)?;
+        }
+        m.end()
     }
 }
 
