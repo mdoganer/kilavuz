@@ -1,0 +1,11 @@
+[package]
+name = "spike-portal"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+ashpd = { version = "0.14", features = ["global_shortcuts"] }
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"

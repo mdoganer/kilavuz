@@ -11,3 +11,6 @@ wheels/
 models/
 .superpowers/
 target/
+ui/node_modules/
+ui/dist/
+crates/kilavuz-app/gen/schemas/
