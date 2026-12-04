@@ -1,0 +1,395 @@
+//! The app's live state: settings, the question loop, and whether setup is done.
+
+use crate::events::UiEvent;
+use crate::hotkey::HotkeyStatus;
+use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
+use kilavuz_core::capture::ScreenCapturer;
+use kilavuz_core::harness::claude::ClaudeCode;
+use kilavuz_core::harness::command::CommandHarness;
+use kilavuz_core::harness::{Harness, HarnessStatus};
+use kilavuz_core::lang::Lang;
+use kilavuz_core::models;
+use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, State, TalkMode};
+use kilavuz_core::paths;
+use kilavuz_core::prompt::PromptContext;
+use kilavuz_core::settings::{HarnessKind, Settings, TalkModePref};
+use kilavuz_core::stt::Transcriber;
+use kilavuz_core::tts::Speaker;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub type PartsFactory = Box<dyn Fn(&Settings) -> Result<Parts, String> + Send>;
+pub type UiEmitter = Arc<dyn Fn(UiEvent) + Send + Sync>;
+
+const HARNESS_TIMEOUT: Duration = Duration::from_secs(90);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rebuild {
+    None,
+    Harness,
+    Full,
+}
+
+/// What a settings change needs: Full = new parts (mic, voices, speech model…),
+/// Harness = new model/context on the running harness, None = handled elsewhere.
+pub fn needs_rebuild(old: &Settings, new: &Settings) -> Rebuild {
+    let full = old.input_device != new.input_device
+        || old.voice_tr != new.voice_tr
+        || old.voice_en != new.voice_en
+        || old.whisper_model != new.whisper_model
+        || old.language != new.language
+        || old.capture != new.capture
+        || old.max_image_side != new.max_image_side
+        || old.silence_seconds != new.silence_seconds
+        || old.max_record_seconds != new.max_record_seconds
+        || old.models_dir != new.models_dir
+        || old.harness != new.harness
+        || old.command_template != new.command_template
+        || old.history_turns != new.history_turns;
+    let harness = old.claude_model != new.claude_model
+        || old.game != new.game
+        || old.notes != new.notes
+        || old.prompt_base != new.prompt_base
+        || old.prompt_per_game != new.prompt_per_game;
+    if full {
+        Rebuild::Full
+    } else if harness {
+        Rebuild::Harness
+    } else {
+        Rebuild::None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum Readiness {
+    Ready,
+    /// Model ids still to download.
+    ModelsMissing(Vec<String>),
+    Failed(String),
+}
+
+pub fn readiness(settings: &Settings, models_dir: &Path) -> Readiness {
+    let missing: Vec<String> = models::required(settings)
+        .into_iter()
+        .filter(|m| !models::install_path(m, models_dir).exists())
+        .map(|m| m.id.to_string())
+        .collect();
+    if missing.is_empty() {
+        Readiness::Ready
+    } else {
+        Readiness::ModelsMissing(missing)
+    }
+}
+
+pub fn settings_path() -> PathBuf {
+    paths::config_dir().join("settings.json")
+}
+
+pub fn prompt_ctx(s: &Settings) -> PromptContext {
+    PromptContext {
+        game: s.game.clone(),
+        notes: s.notes.clone(),
+        base_override: s.prompt_base.clone(),
+        game_override: s.prompt_per_game.get(&s.game).cloned(),
+    }
+}
+
+/// UI and spoken-error language: the setting, else the OS locale, else English.
+pub fn ui_lang(s: &Settings) -> Lang {
+    s.ui_language.unwrap_or_else(|| match sys_locale::get_locale() {
+        Some(l) if l.to_lowercase().starts_with("tr") => Lang::Tr,
+        _ => Lang::En,
+    })
+}
+
+fn talk_mode(s: &Settings) -> TalkMode {
+    match s.talk_mode {
+        TalkModePref::Hold => TalkMode::Hold,
+        TalkModePref::Toggle => TalkMode::Toggle,
+    }
+}
+
+/// A harness for `s`, not yet started (cheap: no process until it is asked or warmed).
+pub fn harness_for(s: &Settings) -> Box<dyn Harness> {
+    match s.harness {
+        HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
+        HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), HARNESS_TIMEOUT, prompt_ctx(s))),
+    }
+}
+
+/// The real parts, wired the same way as `kilavuz-cli`.
+pub fn build_parts(s: &Settings) -> Result<Parts, String> {
+    let dir = paths::models_dir(s);
+    let vad = dir.join("silero_vad.onnx");
+    let listener = CpalRecorder::new(s.input_device.clone(), EndpointConfig::new(s.silence_seconds, s.max_record_seconds), vad.exists().then_some(vad))
+        .map_err(|e| e.to_string())?;
+    let stt = Transcriber::new(&dir, s.whisper_model, s.language).map_err(|e| e.to_string())?;
+    let tts = Speaker::new(&dir.join(format!("vits-piper-{}", s.voice_tr)), &dir.join(format!("vits-piper-{}", s.voice_en))).map_err(|e| e.to_string())?;
+    Ok(Parts {
+        capturer: Box::new(ScreenCapturer::new(s.capture, s.max_image_side)),
+        listener: Box::new(listener),
+        stt: Arc::new(stt),
+        harness: harness_for(s),
+        tts: Arc::new(tts),
+        beeps: true,
+    })
+}
+
+pub struct AppState {
+    pub settings: Settings,
+    /// None in tests: nothing is written to disk.
+    settings_path: Option<PathBuf>,
+    pub orchestrator: Option<Orchestrator>,
+    pub readiness: Readiness,
+    pub pending_rebuild: bool,
+    pub hotkey: HotkeyStatus,
+    /// Cached: asking the harness runs its CLI, which can take seconds.
+    pub harness_status: HarnessStatus,
+    make: PartsFactory,
+    events: Sender<Event>,
+    ui: UiEmitter,
+}
+
+impl AppState {
+    /// Test seam: builds the loop with `make`; every loop's events arrive on the one receiver.
+    pub fn with_parts(settings: Settings, make: PartsFactory) -> (AppState, Receiver<Event>) {
+        let (events, rx) = mpsc::channel();
+        let hotkey = HotkeyStatus::inactive(&settings.hotkey);
+        let mut st = AppState {
+            settings,
+            settings_path: None,
+            orchestrator: None,
+            readiness: Readiness::Ready,
+            pending_rebuild: false,
+            hotkey,
+            harness_status: HarnessStatus::default(),
+            make,
+            events,
+            ui: Arc::new(|_| {}),
+        };
+        st.rebuild();
+        (st, rx)
+    }
+
+    /// Production start: settings from disk; the loop is built only if the speech models are there.
+    pub fn load() -> (AppState, Receiver<Event>) {
+        let path = settings_path();
+        let settings = kilavuz_core::settings::Settings::load(&path).unwrap_or_default();
+        let ready = readiness(&settings, &paths::models_dir(&settings));
+        let (mut st, rx) = match ready {
+            Readiness::Ready => AppState::with_parts(settings, Box::new(build_parts)),
+            missing => {
+                let (mut st, rx) = AppState::with_parts(settings, Box::new(|_| Err("models missing".into())));
+                st.readiness = missing;
+                st.make = Box::new(build_parts);
+                (st, rx)
+            }
+        };
+        st.settings_path = Some(path);
+        (st, rx)
+    }
+
+    pub fn set_ui_emitter(&mut self, ui: UiEmitter) {
+        self.ui = ui;
+    }
+
+    pub fn state(&self) -> State {
+        self.orchestrator.as_ref().map(|o| o.state()).unwrap_or(State::Idle)
+    }
+
+    pub fn ui_lang(&self) -> Lang {
+        ui_lang(&self.settings)
+    }
+
+    /// Saves `new`, then applies it: harness changes right away, part changes once idle.
+    pub fn apply_settings(&mut self, mut new: Settings) -> Result<(), String> {
+        new.remember_game(&new.game.clone());
+        if let Some(p) = &self.settings_path {
+            new.save(p).map_err(|e| e.to_string())?;
+        }
+        let old = std::mem::replace(&mut self.settings, new);
+        if let Some(o) = &self.orchestrator {
+            o.set_mode(talk_mode(&self.settings));
+        }
+        match needs_rebuild(&old, &self.settings) {
+            Rebuild::None => {}
+            Rebuild::Harness => {
+                if let Some(o) = &self.orchestrator {
+                    let (model, ctx) = (self.settings.claude_model.clone(), prompt_ctx(&self.settings));
+                    o.configure_harness(move |h| {
+                        h.set_model(&model);
+                        h.set_context(ctx);
+                    });
+                }
+            }
+            Rebuild::Full => {
+                if self.state() == State::Idle {
+                    self.rebuild_checked();
+                } else {
+                    self.pending_rebuild = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Called by the event pump on every `State(Idle)`.
+    pub fn on_idle(&mut self) {
+        if self.pending_rebuild && self.state() == State::Idle {
+            self.rebuild_checked();
+        }
+    }
+
+    /// Re-checks the models (they may have been downloaded or moved), then rebuilds.
+    pub fn rebuild_checked(&mut self) {
+        if self.settings_path.is_some() {
+            let ready = readiness(&self.settings, &paths::models_dir(&self.settings));
+            if ready != Readiness::Ready {
+                self.shutdown();
+                self.readiness = ready;
+                self.pending_rebuild = false;
+                return;
+            }
+        }
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        self.shutdown();
+        self.pending_rebuild = false;
+        match (self.make)(&self.settings) {
+            Ok(parts) => {
+                let (o, rx) = Orchestrator::new(parts, talk_mode(&self.settings), ui_lang(&self.settings));
+                let tx = self.events.clone();
+                std::thread::spawn(move || {
+                    for e in rx {
+                        if tx.send(e).is_err() {
+                            break;
+                        }
+                    }
+                });
+                self.orchestrator = Some(o);
+                self.readiness = Readiness::Ready;
+            }
+            Err(e) => self.readiness = Readiness::Failed(e),
+        }
+    }
+
+    /// Stops the harness process; the loop is dropped.
+    pub fn shutdown(&mut self) {
+        if let Some(o) = self.orchestrator.take() {
+            o.configure_harness(|h| h.shutdown());
+        }
+    }
+
+    /// Hotkey, tray and window buttons all come here.
+    pub fn input(&self, input: Input) {
+        match &self.orchestrator {
+            Some(o) => o.handle(input),
+            None => {
+                if matches!(input, Input::Press | Input::AskText(_)) {
+                    (self.ui)(UiEvent::SetupNeeded);
+                }
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fakes::Fakes;
+    use kilavuz_core::orchestrator::{Event, Input, State};
+    use kilavuz_core::settings::Settings;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn needs_rebuild_classifies() {
+        let a = Settings::default();
+        let mut b = a.clone();
+        b.claude_model = "sonnet".into();
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Harness);
+        let mut b = a.clone();
+        b.game = "X".into();
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Harness);
+        let mut b = a.clone();
+        b.voice_tr = "tr_TR-fahrettin-medium".into();
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Full);
+        let mut b = a.clone();
+        b.input_device = Some("x".into());
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Full);
+        let mut b = a.clone();
+        b.hotkey = "Ctrl+Alt+K".into();
+        b.show_popup = false;
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::None);
+    }
+
+    #[test]
+    fn missing_models_gives_setup_state() {
+        let d = tempfile::tempdir().unwrap();
+        match readiness(&Settings::default(), d.path()) {
+            Readiness::ModelsMissing(ids) => assert_eq!(ids.len(), 4),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn rebuild_waits_for_idle() {
+        let fakes = Fakes::new(Duration::from_millis(300));
+        let (mut st, rx) = AppState::with_parts(Settings::default(), fakes.factory());
+        assert_eq!(fakes.built.load(Ordering::SeqCst), 1);
+        st.input(Input::AskText("q".into()));
+        wait_for(&rx, Event::State(State::Thinking));
+        let mut new = st.settings.clone();
+        new.voice_tr = "tr_TR-fahrettin-medium".into();
+        let t = Instant::now();
+        st.apply_settings(new).unwrap();
+        assert!(t.elapsed() < Duration::from_millis(50), "blocked {:?}", t.elapsed());
+        assert!(st.pending_rebuild);
+        assert_eq!(fakes.built.load(Ordering::SeqCst), 1);
+        wait_for(&rx, Event::State(State::Idle));
+        st.on_idle();
+        assert_eq!(fakes.built.load(Ordering::SeqCst), 2);
+        assert!(!st.pending_rebuild);
+        assert_eq!(st.settings.voice_tr, "tr_TR-fahrettin-medium");
+    }
+
+    #[test]
+    fn harness_change_does_not_rebuild() {
+        let fakes = Fakes::new(Duration::ZERO);
+        let (mut st, _rx) = AppState::with_parts(Settings::default(), fakes.factory());
+        let mut new = st.settings.clone();
+        new.claude_model = "sonnet".into();
+        st.apply_settings(new).unwrap();
+        assert_eq!(fakes.built.load(Ordering::SeqCst), 1);
+        assert_eq!(*fakes.models.lock().unwrap(), vec!["sonnet"]);
+    }
+
+    #[test]
+    fn input_without_orchestrator_asks_for_setup() {
+        let (mut st, _rx) = AppState::with_parts(Settings::default(), Box::new(|_| Err("models missing".into())));
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        st.set_ui_emitter(Arc::new(move |e| s2.lock().unwrap().push(serde_json::to_value(e).unwrap())));
+        st.input(Input::Press);
+        assert_eq!(*seen.lock().unwrap(), vec![serde_json::json!({"kind":"setup_needed"})]);
+        assert!(matches!(st.readiness, Readiness::Failed(_)));
+    }
+
+    fn wait_for(rx: &std::sync::mpsc::Receiver<Event>, want: Event) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(e) if e == want => return,
+                Ok(_) => {}
+                Err(_) => panic!("timed out waiting for {want:?}"),
+            }
+        }
+    }
+}
