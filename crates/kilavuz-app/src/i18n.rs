@@ -66,8 +66,13 @@ mod tests {
     fn every_ui_key_exists() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui");
         let mut files = vec![format!("{ui}/index.html"), format!("{ui}/popup.html")];
+        // The app's own sources sit at the top of src/; subfolders hold shadcn's generated
+        // components, which have no UI strings.
         for e in std::fs::read_dir(format!("{ui}/src")).unwrap() {
-            files.push(e.unwrap().path().display().to_string());
+            let path = e.unwrap().path();
+            if path.is_file() {
+                files.push(path.display().to_string());
+            }
         }
         let known = keys(EN);
         let mut used = BTreeSet::new();

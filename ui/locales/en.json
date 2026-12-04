@@ -66,5 +66,7 @@
   "error.busy": "Still thinking.",
   "error.other": "Error: {detail}",
   "voice.sample": "Hello, I'm Kılavuz. Ask me about your game.",
-  "main.send": "Send"
+  "main.send": "Send",
+  "main.ask": "Ask about your game",
+  "main.no_game": "No game set"
 }

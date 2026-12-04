@@ -66,5 +66,7 @@
   "error.busy": "Hâlâ düşünüyorum.",
   "error.other": "Hata: {detail}",
   "voice.sample": "Merhaba, ben Kılavuz. Oyunun hakkında bana soru sorabilirsin.",
-  "main.send": "Gönder"
+  "main.send": "Gönder",
+  "main.ask": "Oyununla ilgili sor",
+  "main.no_game": "Oyun seçilmedi"
 }

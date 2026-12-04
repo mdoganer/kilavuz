@@ -1,43 +1,137 @@
-:root {
-  color-scheme: light dark;
-  --bg: #f7f7f8; --fg: #1d1d1f; --muted: #6b6b70; --card: #fff; --line: #d9d9de;
-  --accent: #1a73e8; --warn: #f9ab00; --bad: #ea4335;
-  --idle: #9aa0a6; --listening: #34a853; --thinking: #f9ab00; --speaking: #4285f4;
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", "Noto Sans", Ubuntu, sans-serif;
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/outfit";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Outfit Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #1e1f22; --fg: #e8e8ea; --muted: #9a9aa0; --card: #2a2b2f; --line: #3a3b40; }
+
+/* Kılavuz palette: ink #141415, ember red #df040a, ember orange #ff6b27, white #ffffff.
+   The app is dark-only; the light block mirrors it so nothing flashes before .dark applies. */
+:root,
+.dark {
+    --ink: #141415;
+    --ember-red: #df040a;
+    --ember-orange: #ff6b27;
+    --ember: linear-gradient(135deg, var(--ember-red) 0%, var(--ember-orange) 100%);
+
+    --background: var(--ink);
+    --foreground: #ffffff;
+    --card: #1c1c1e;
+    --card-foreground: #ffffff;
+    --popover: #1c1c1e;
+    --popover-foreground: #ffffff;
+    --primary: var(--ember-orange);
+    --primary-foreground: var(--ink);
+    --secondary: #232326;
+    --secondary-foreground: #ffffff;
+    --muted: #232326;
+    --muted-foreground: #9b9ba1;
+    --accent: #2a2a2e;
+    --accent-foreground: #ffffff;
+    --destructive: #ff3b40;
+    --border: rgb(255 255 255 / 8%);
+    --input: rgb(255 255 255 / 10%);
+    --ring: var(--ember-orange);
+    --chart-1: var(--ember-orange);
+    --chart-2: var(--ember-red);
+    --chart-3: #9b9ba1;
+    --chart-4: #5c5c62;
+    --chart-5: #2a2a2e;
+    --radius: 0.75rem;
+    --sidebar: #1c1c1e;
+    --sidebar-foreground: #ffffff;
+    --sidebar-primary: var(--ember-orange);
+    --sidebar-primary-foreground: var(--ink);
+    --sidebar-accent: #2a2a2e;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: rgb(255 255 255 / 8%);
+    --sidebar-ring: var(--ember-orange);
+    color-scheme: dark;
 }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); }
-main, #settings-view { max-width: 420px; margin: 0 auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-[hidden] { display: none !important; }
-.status { display: flex; align-items: center; gap: 8px; }
-.hint { margin-left: auto; color: var(--muted); font-size: 12px; }
-.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--idle); flex: none; }
-.dot.listening { background: var(--listening); } .dot.thinking { background: var(--thinking); } .dot.speaking { background: var(--speaking); }
-.row { display: grid; grid-template-columns: 80px 1fr auto; align-items: center; gap: 8px; }
-.row > :nth-child(2):last-child { grid-column: 2 / 4; }
-.row > span:first-child { color: var(--muted); }
-input, select, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 0; }
-button { cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.icon { padding: 6px 10px; }
-.bad { color: var(--bad); }
-.banner { border-radius: 8px; padding: 8px 10px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.banner.warn { background: color-mix(in srgb, var(--warn) 20%, var(--card)); }
-.banner.error { background: color-mix(in srgb, var(--bad) 18%, var(--card)); }
-.banner progress { flex-basis: 100%; }
-.last { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 90px; }
-.last .label { color: var(--muted); font-size: 12px; }
-.last p { margin: 4px 0; }
-.last .q { font-style: italic; }
-.actions { display: flex; gap: 8px; justify-content: flex-end; }
-#talk { flex: 1; padding: 12px; user-select: none; touch-action: none; }
-#settings-view header { display: flex; align-items: center; gap: 10px; }
-#settings-view h1 { font-size: 16px; margin: 0; }
-#settings-form { display: flex; flex-direction: column; gap: 8px; }
-#settings-form label { display: grid; grid-template-columns: 140px 1fr; align-items: center; gap: 8px; }
-#settings-form label.check { grid-template-columns: auto 1fr; }
-.msg { min-height: 1.4em; margin: 0; }
-.msg.ok { color: var(--listening); } .msg.bad { color: var(--bad); }
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+/* The ember gradient, used once: the talk button. */
+@utility bg-ember {
+  background-image: var(--ember);
+}
+@keyframes ember-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(223 4 10 / 45%); }
+  50% { box-shadow: 0 0 0 0.5rem rgb(255 107 39 / 0%); }
+}
+@utility animate-ember-glow {
+  animation: ember-glow 1.4s ease-in-out infinite;
+}
+
+/* Ambient background: ink with soft ember glows (after the reference's hero card).
+   The glow under the talk button brightens while listening. */
+.ambient {
+  --glow: 0.55;
+  background:
+    radial-gradient(60% 45% at 50% 62%, rgb(223 4 10 / calc(0.22 * var(--glow))), transparent 70%),
+    radial-gradient(45% 35% at 50% 70%, rgb(255 107 39 / calc(0.16 * var(--glow))), transparent 70%),
+    radial-gradient(80% 50% at 100% 0%, rgb(255 107 39 / 0.06), transparent 60%),
+    radial-gradient(70% 50% at 0% 100%, rgb(223 4 10 / 0.07), transparent 60%),
+    linear-gradient(180deg, #17171b 0%, var(--ink) 55%);
+  transition: --glow 0.6s ease;
+}
+.ambient[data-state="listening"] { --glow: 1.25; }
+.ambient[data-state="thinking"] { --glow: 0.8; }
+.ambient[data-state="speaking"] { --glow: 0.9; }
+@property --glow {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0.55;
+}

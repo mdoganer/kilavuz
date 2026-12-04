@@ -1,88 +1,12 @@
 <!doctype html>
-<html>
+<html class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kılavuz</title>
-  <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-<main id="main-view">
-  <div class="status">
-    <span id="dot" class="dot idle"></span>
-    <strong id="state-text" data-i18n="state.idle"></strong>
-    <span id="hint" class="hint"></span>
-  </div>
-
-  <div id="banner-models" class="banner" hidden>
-    <span id="models-text" data-i18n="banner.models"></span>
-    <button id="download" data-i18n="banner.download"></button>
-    <progress id="dl-progress" max="1" value="0" hidden></progress>
-  </div>
-  <div id="banner-hotkey" class="banner warn" hidden>
-    <span data-i18n="banner.hotkey"></span> <span id="hotkey-reason"></span>
-  </div>
-  <div id="banner-failed" class="banner error" hidden>
-    <span data-i18n="banner.failed"></span> <span id="failed-reason"></span>
-  </div>
-
-  <label class="row"><span data-i18n="main.game"></span>
-    <input id="game" list="games" autocomplete="off" data-i18n-placeholder="main.game_placeholder">
-    <datalist id="games"></datalist>
-  </label>
-  <div class="row"><span data-i18n="main.ai"></span><span id="ai-line" data-i18n="ai.checking"></span></div>
-  <div class="row"><span data-i18n="main.voice"></span>
-    <select id="voice"></select>
-    <button id="sample" class="icon" data-i18n-title="main.sample">▶</button>
-  </div>
-
-  <section class="last">
-    <div class="label" data-i18n="main.last"></div>
-    <p id="last-q" class="q" data-i18n="main.nothing_yet"></p>
-    <p id="last-a" class="a"></p>
-  </section>
-
-  <input id="ask" class="ask" data-i18n-placeholder="main.ask_placeholder">
-  <div class="actions">
-    <button id="talk" class="primary" data-i18n="main.talk"></button>
-    <button id="open-settings" data-i18n="main.settings"></button>
-  </div>
-</main>
-
-<section id="settings-view" hidden>
-  <header><button id="settings-back" data-i18n="settings.back"></button><h1 data-i18n="settings.title"></h1></header>
-  <form id="settings-form">
-    <label><span data-i18n="settings.game"></span><input name="game" list="games" autocomplete="off"></label>
-    <label><span data-i18n="settings.hotkey"></span>
-      <input name="hotkey" readonly data-i18n-placeholder="settings.hotkey_help"></label>
-    <label><span data-i18n="settings.mode"></span>
-      <select name="talk_mode">
-        <option value="hold" data-i18n="settings.mode_hold"></option>
-        <option value="toggle" data-i18n="settings.mode_toggle"></option>
-      </select></label>
-    <label><span data-i18n="settings.model"></span><select name="claude_model"></select></label>
-    <label><span data-i18n="settings.voice_tr"></span><select name="voice_tr"></select></label>
-    <label><span data-i18n="settings.voice_en"></span><select name="voice_en"></select></label>
-    <label><span data-i18n="settings.speech_lang"></span>
-      <select name="language">
-        <option value="auto" data-i18n="settings.auto"></option>
-        <option value="tr" data-i18n="lang.tr"></option>
-        <option value="en" data-i18n="lang.en"></option>
-      </select></label>
-    <label><span data-i18n="settings.mic"></span><select name="input_device"></select></label>
-    <label><span data-i18n="settings.ui_lang"></span>
-      <select name="ui_language">
-        <option value="" data-i18n="settings.auto"></option>
-        <option value="tr" data-i18n="lang.tr"></option>
-        <option value="en" data-i18n="lang.en"></option>
-      </select></label>
-    <label class="check"><input type="checkbox" name="start_with_computer"><span data-i18n="settings.autostart"></span></label>
-    <label class="check"><input type="checkbox" name="show_popup"><span data-i18n="settings.popup"></span></label>
-    <label class="check"><input type="checkbox" name="developer_mode"><span data-i18n="settings.developer"></span></label>
-    <p id="settings-msg" class="msg"></p>
-    <div class="actions"><button type="submit" class="primary" data-i18n="settings.save"></button></div>
-  </form>
-</section>
-<script type="module" src="/src/main.ts"></script>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
 </body>
 </html>
