@@ -84,6 +84,13 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
                 _ => None,
             };
             crate::popup::on_event(&app, &e);
+            if let Some(st) = app.try_state::<Mutex<AppState>>() {
+                match &e {
+                    Event::Usage(u) => st.lock().unwrap().record_usage(u.clone()),
+                    Event::Answer { question, answer } => st.lock().unwrap().record_answer(question, answer),
+                    _ => {}
+                }
+            }
             emit(&app, UiEvent::Core(e));
             if idle {
                 if let Some(st) = app.try_state::<Mutex<AppState>>() {

@@ -79,6 +79,8 @@ pub struct Settings {
     pub talk_mode: TalkModePref,
     pub show_popup: bool,
     pub start_with_computer: bool,
+    /// Keep questions and answers (text only) on this computer for the history view.
+    pub keep_history: bool,
     /// Most recent first, at most `RECENT_GAMES_MAX`.
     pub recent_games: Vec<String>,
 }
@@ -111,6 +113,7 @@ impl Default for Settings {
             talk_mode: TalkModePref::Hold,
             show_popup: true,
             start_with_computer: false,
+            keep_history: true,
             recent_games: Vec::new(),
         }
     }
@@ -189,6 +192,7 @@ mod tests {
         assert_eq!(s.talk_mode, TalkModePref::Hold);
         assert!(s.show_popup);
         assert!(!s.start_with_computer);
+        assert!(s.keep_history);
         assert!(s.recent_games.is_empty());
     }
     #[test]

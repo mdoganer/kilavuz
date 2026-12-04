@@ -6,7 +6,7 @@ use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
 use kilavuz_core::capture::ScreenCapturer;
 use kilavuz_core::harness::claude::ClaudeCode;
 use kilavuz_core::harness::command::CommandHarness;
-use kilavuz_core::harness::{Harness, HarnessStatus};
+use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, State, TalkMode};
@@ -145,6 +145,12 @@ pub struct AppState {
     pub hotkey: HotkeyStatus,
     /// Cached: asking the harness runs its CLI, which can take seconds. None until checked.
     pub harness_status: Option<HarnessStatus>,
+    /// The last subscription usage reading; kept on disk so a restart still shows it.
+    pub usage: Option<Usage>,
+    /// None in tests: nothing is written to disk.
+    usage_path: Option<PathBuf>,
+    /// Local question history; None if the file could not be opened (or in tests).
+    pub history: Option<crate::history::History>,
     make: PartsFactory,
     events: Sender<Event>,
     ui: UiEmitter,
@@ -163,6 +169,9 @@ impl AppState {
             pending_rebuild: false,
             hotkey,
             harness_status: None,
+            usage: None,
+            usage_path: None,
+            history: None,
             make,
             events,
             ui: Arc::new(|_| {}),
@@ -186,7 +195,33 @@ impl AppState {
             }
         };
         st.settings_path = Some(path);
+        let usage_path = paths::cache_dir().join("usage.json");
+        st.usage = load_usage(&usage_path);
+        st.usage_path = Some(usage_path);
+        st.history = crate::history::History::open(&paths::data_dir().join("history.db"))
+            .map_err(|e| eprintln!("kilavuz: history unavailable: {e}"))
+            .ok();
         (st, rx)
+    }
+
+    /// Saves an answered question to the local history, if the user keeps one.
+    pub fn record_answer(&self, question: &str, answer: &str) {
+        let (Some(h), true) = (&self.history, self.settings.keep_history) else { return };
+        let model = match self.settings.harness {
+            HarnessKind::ClaudeCode => self.settings.claude_model.clone(),
+            HarnessKind::Command => "command".to_string(),
+        };
+        if let Err(e) = h.add(crate::history::now(), &self.settings.game, question, answer, &model) {
+            eprintln!("kilavuz: could not save history: {e}");
+        }
+    }
+
+    /// Keeps the newest reading and saves it (best effort: a failed write only loses the cache).
+    pub fn record_usage(&mut self, usage: Usage) {
+        if let Some(path) = &self.usage_path {
+            save_usage(path, &usage);
+        }
+        self.usage = Some(usage);
     }
 
     pub fn set_ui_emitter(&mut self, ui: UiEmitter) {
@@ -297,6 +332,19 @@ impl AppState {
 }
 
 
+fn load_usage(path: &Path) -> Option<Usage> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn save_usage(path: &Path, usage: &Usage) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string(usage) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +354,32 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn answers_go_to_history_only_when_kept() {
+        let (mut st, _rx) = AppState::with_parts(Settings { game: "Elden Ring".into(), ..Settings::default() }, Box::new(|_| Err("no parts".into())));
+        st.history = Some(crate::history::History::in_memory());
+        st.record_answer("where is the boss?", "north");
+        st.settings.keep_history = false;
+        st.record_answer("not kept", "x");
+        let l = st.history.as_ref().unwrap().list().unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].game.as_str(), l[0].question.as_str(), l[0].answer.as_str()), ("Elden Ring", "where is the boss?", "north"));
+        assert_eq!(l[0].model, Settings::default().claude_model);
+    }
+
+    #[test]
+    fn usage_cache_round_trips() {
+        use kilavuz_core::harness::UsageWindow;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub/usage.json");
+        assert_eq!(load_usage(&path), None);
+        let u = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.4, resets_at: 7, limited: false }], read_at: 3 };
+        save_usage(&path, &u);
+        assert_eq!(load_usage(&path), Some(u));
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(load_usage(&path), None);
+    }
 
     #[test]
     fn needs_rebuild_classifies() {

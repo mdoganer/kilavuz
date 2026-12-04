@@ -31,12 +31,16 @@ export interface Settings {
   talk_mode: "hold" | "toggle";
   show_popup: boolean;
   start_with_computer: boolean;
+  keep_history: boolean;
   recent_games: string[];
 }
 
 export interface HarnessStatus { installed: boolean; program: string | null; version: string | null; signed_in: boolean | null }
 export interface HotkeyStatus { active: boolean; backend: string; accel: string; error: string | null }
 export interface ModelChoice { id: string; label: string }
+export interface HistoryEntry { id: number; at: number; game: string; question: string; answer: string; model: string }
+export interface UsageWindow { kind: string; used: number; resets_at: number; limited: boolean }
+export interface Usage { harness: string; windows: UsageWindow[]; read_at: number }
 export type Readiness =
   | { kind: "ready" }
   | { kind: "models_missing"; detail: string[] }
@@ -49,6 +53,8 @@ export interface StatusDto {
   hotkey: HotkeyStatus;
   ui_lang: Lang;
   models: ModelChoice[];
+  usage: Usage | null;
+  gemini_installed: boolean;
 }
 
 export interface UserError { code: string; detail?: string }
@@ -63,7 +69,8 @@ export type UiEvent =
   | { kind: "hotkey"; status: HotkeyStatus }
   | { kind: "harness"; status: HarnessStatus }
   | { kind: "readiness"; readiness: Readiness }
-  | { kind: "settings"; settings: Settings };
+  | { kind: "settings"; settings: Settings }
+  | { kind: "usage"; usage: Usage };
 
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
@@ -81,3 +88,7 @@ export const validateHotkey = (hotkey: string) => invoke<string>("validate_hotke
 export function onEvent(cb: (e: UiEvent) => void): Promise<UnlistenFn> {
   return listen<UiEvent>("kilavuz://event", (msg) => cb(msg.payload));
 }
+
+export const listHistory = () => invoke<HistoryEntry[]>("list_history");
+export const deleteHistory = (id: number) => invoke<void>("delete_history", { id });
+export const clearHistory = () => invoke<void>("clear_history");

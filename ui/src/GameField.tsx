@@ -34,7 +34,7 @@ export function GameField({ game, onSaved }: { game: string; onSaved: (s: api.Se
             setEditing(false);
           }
         }}
-        className="ml-auto h-7 w-[55%] rounded-full border border-ring/60 bg-secondary px-3 text-xs outline-none placeholder:text-muted-foreground"
+        className="h-7 w-[45%] rounded-full border border-ring/60 bg-secondary px-3 text-xs outline-none placeholder:text-muted-foreground"
       />
     );
 
@@ -45,7 +45,7 @@ export function GameField({ game, onSaved }: { game: string; onSaved: (s: api.Se
         setValue(game);
         setEditing(true);
       }}
-      className="ml-auto max-w-[55%] truncate rounded-full bg-secondary px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+      className="max-w-[45%] truncate rounded-full bg-secondary px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
     >
       {game || t("main.no_game")}
     </button>

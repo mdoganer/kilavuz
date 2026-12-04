@@ -93,3 +93,16 @@ fn timeout_covers_a_child_that_stops_reading() {
     let r = rx.recv_timeout(Duration::from_secs(5)).expect("ask() blocked past its timeout");
     assert_eq!(r, Err(HarnessError::Timeout));
 }
+
+#[test]
+fn usage_comes_from_rate_limit_events() {
+    let mut h = fake(4, 10);
+    assert_eq!(h.usage(), None);
+    h.ask(b"jpg", "a").unwrap();
+    h.ask(b"jpg", "b").unwrap();
+    let u = h.usage().expect("usage after an answer");
+    assert_eq!(u.harness, "claude_code");
+    let five = u.windows.iter().find(|w| w.kind == "five_hour").unwrap();
+    assert!((five.used - 0.2).abs() < 1e-6, "latest reading wins: {}", five.used);
+    assert!(u.windows.iter().any(|w| w.kind == "seven_day"));
+}

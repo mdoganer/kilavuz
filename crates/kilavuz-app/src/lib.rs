@@ -1,6 +1,7 @@
 //! Kılavuz desktop app: everything except `main`.
 pub mod commands;
 pub mod events;
+pub mod history;
 pub mod hotkey;
 pub mod i18n;
 pub mod mics;

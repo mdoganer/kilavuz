@@ -29,6 +29,12 @@ fn main() {
         }
         turns += 1;
         writeln!(out, r#"{{"type":"system","subtype":"init"}}"#).unwrap();
+        // Like Claude Code 2.1: subscription windows before the result; 10% more per turn.
+        let used = f64::from(turns) / 10.0;
+        let rl = serde_json::json!({"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{
+            "five_hour":{"utilization":used,"resetsAt":1_800_000_000i64,"status":"allowed"},
+            "seven_day":{"utilization":used / 4.0,"resetsAt":1_800_500_000i64,"status":"allowed"}}}});
+        writeln!(out, "{rl}").unwrap();
         let result = match mode.as_str() {
             "hang" => {
                 std::thread::sleep(std::time::Duration::from_secs(3600));

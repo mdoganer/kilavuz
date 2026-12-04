@@ -3,7 +3,7 @@
 use crate::audio::{beep, Beep, Listener, StopFlag};
 use crate::capture::Capturer;
 use crate::error::{CoreError, UserError};
-use crate::harness::Harness;
+use crate::harness::{Harness, Usage};
 use crate::lang::Lang;
 use crate::tts::Tts;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,9 +50,11 @@ pub enum Event {
     Heard(String),
     Answer { question: String, answer: String },
     Error(UserError),
+    /// The harness's latest subscription usage, sent with each answer when it has one.
+    Usage(Usage),
 }
 
-/// JSON for the UI: `{"kind": "state"|"level"|"heard"|"answer"|"error", ...}`.
+/// JSON for the UI: `{"kind": "state"|"level"|"heard"|"answer"|"error"|"usage", ...}`.
 impl serde::Serialize for Event {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
@@ -78,6 +80,10 @@ impl serde::Serialize for Event {
             Event::Error(e) => {
                 m.serialize_entry("kind", "error")?;
                 m.serialize_entry("error", e)?;
+            }
+            Event::Usage(u) => {
+                m.serialize_entry("kind", "usage")?;
+                m.serialize_entry("usage", u)?;
             }
         }
         m.end()
@@ -271,13 +277,18 @@ impl Inner {
     }
 
     fn answer(&self, image: &[u8], question: String) {
-        let result = {
+        let (result, usage) = {
             let mut h = self.harness.lock().unwrap();
             for change in self.pending.lock().unwrap().drain(..) {
                 change(h.as_mut());
             }
-            h.ask(image, &question)
+            let result = h.ask(image, &question);
+            (result, h.usage())
         };
+        // Also after a failure: a "limit reached" answer still carries the new reading.
+        if let Some(u) = usage {
+            self.emit(Event::Usage(u));
+        }
         match result {
             Ok(answer) => {
                 self.emit(Event::Answer { question, answer: answer.clone() });
@@ -309,7 +320,7 @@ mod tests {
     use crate::audio::{LevelStats, Listener, Recording, StopFlag};
     use crate::capture::Capturer;
     use crate::error::{CoreError, UserError};
-    use crate::harness::{Harness, HarnessError, HarnessStatus, ModelChoice};
+    use crate::harness::{Harness, HarnessError, HarnessStatus, ModelChoice, Usage, UsageWindow};
     use crate::lang::Lang;
     use crate::prompt::PromptContext;
     use crate::tts::Tts;
@@ -354,7 +365,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration, models: Arc<Mutex<Vec<String>>> }
+    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration, models: Arc<Mutex<Vec<String>>>, usage: Option<Usage> }
     impl Harness for FakeHarness {
         fn status(&self) -> HarnessStatus { HarnessStatus::default() }
         fn models(&self) -> Vec<ModelChoice> { vec![] }
@@ -368,6 +379,7 @@ mod tests {
         }
         fn reset(&mut self) {}
         fn shutdown(&mut self) {}
+        fn usage(&self) -> Option<Usage> { self.usage.clone() }
     }
 
     #[derive(Clone, Default)]
@@ -454,6 +466,31 @@ mod tests {
         o.handle(Input::Release);
         ev.extend(wait_for(&rx, is_state(State::Idle), T));
         assert_eq!(non_level(ev), expected_happy());
+    }
+
+    #[test]
+    fn usage_is_reported_before_the_answer() {
+        let mut rig = Rig::new();
+        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.3, resets_at: 9, limited: false }], read_at: 1 };
+        rig.har.usage = Some(usage.clone());
+        let (o, rx) = rig.start("q", TalkMode::Hold);
+        o.handle(Input::Press);
+        let mut ev = wait_for(&rx, is_state(State::Listening), T);
+        o.handle(Input::Release);
+        ev.extend(wait_for(&rx, is_state(State::Idle), T));
+        let ev = non_level(ev);
+        let u = ev.iter().position(|e| *e == Event::Usage(usage.clone())).expect("usage event");
+        let a = ev.iter().position(|e| matches!(e, Event::Answer { .. })).unwrap();
+        assert!(u < a);
+    }
+
+    #[test]
+    fn usage_event_json() {
+        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.5, resets_at: 9, limited: false }], read_at: 1 };
+        assert_eq!(
+            serde_json::to_value(Event::Usage(usage)).unwrap(),
+            serde_json::json!({"kind":"usage","usage":{"harness":"claude_code","read_at":1,"windows":[{"kind":"five_hour","used":0.5,"resets_at":9,"limited":false}]}})
+        );
     }
 
     #[test]

@@ -99,6 +99,10 @@ fn print_event(e: &Event) {
         Event::Heard(q) => println!("[heard] {q}"),
         Event::Answer { answer, .. } => println!("[answer] {answer}"),
         Event::Error(err) => println!("[error] {err:?}"),
+        Event::Usage(u) => {
+            let w: Vec<String> = u.windows.iter().map(|w| format!("{} {:.0}%", w.kind, w.used * 100.0)).collect();
+            println!("[usage] {}", w.join(", "));
+        }
     }
 }
 

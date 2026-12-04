@@ -2,26 +2,21 @@
 // else lives in the settings drawer; errors and confirmations are toasts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowUpIcon, SettingsIcon } from "lucide-react";
+import { ArrowUpIcon, HistoryIcon, SettingsIcon } from "lucide-react";
 import * as api from "@/api";
 import { setLang, t } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Toaster } from "@/components/ui/sonner";
 import { GameField } from "@/GameField";
+import { HistoryDrawer } from "@/HistoryDrawer";
 import { SettingsDrawer } from "@/SettingsDrawer";
+import { ModelPicker, UsageRing } from "@/Subscriptions";
 import { SpectrumButton, levelToAmp } from "@/SpectrumButton";
 import { cn } from "@/lib/utils";
 
 interface Exchange { question: string; answer: string; error: boolean }
 interface Download { model: string; pct: number }
-
-const dotColour: Record<api.State, string> = {
-  idle: "bg-muted-foreground/50",
-  listening: "bg-[var(--ember-red)]",
-  thinking: "bg-[var(--ember-orange)]",
-  speaking: "bg-foreground",
-};
 
 function errorText(e: api.UserError): string {
   return t(`error.${e.code}`, { detail: e.detail ?? "" });
@@ -43,6 +38,8 @@ export function App() {
   const [downloading, setDownloading] = useState(false);
   const [question, setQuestion] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [, setLangTick] = useState(0);
   const holding = useRef(false);
   const level = useRef(0);
@@ -72,6 +69,7 @@ export function App() {
           break;
         case "answer":
           setLast({ question: e.question, answer: e.answer, error: false });
+          setHistoryVersion((v) => v + 1);
           break;
         case "error":
           toast.error(errorText(e.error));
@@ -101,6 +99,9 @@ export function App() {
         case "harness":
           setStatus((st) => (st ? { ...st, harness: e.status } : st));
           break;
+        case "usage":
+          setStatus((st) => (st ? { ...st, usage: e.usage } : st));
+          break;
       }
     });
     return () => void unlisten.then((u) => u());
@@ -127,6 +128,12 @@ export function App() {
     if (holding.current) void api.talk(false);
     holding.current = false;
   };
+  const saveModel = async (id: string) => {
+    // Start from the saved settings so nothing changed elsewhere is overwritten.
+    const next = { ...(await api.getSettings()), claude_model: id };
+    await api.saveSettings(next);
+    setSettings(await api.getSettings());
+  };
   const send = () => {
     const q = question.trim();
     if (!q) return;
@@ -137,9 +144,12 @@ export function App() {
   return (
     <div className="ambient flex h-dvh flex-col text-foreground" data-state={state}>
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
-        <span className={cn("size-2 rounded-full transition-colors", dotColour[state], (state === "listening" || state === "thinking") && "motion-safe:animate-pulse")} />
-        <span className="text-sm font-medium">{t(`state.${state}`)}</span>
         <GameField game={settings.game} onSaved={setSettings} />
+        <div className="ml-auto" />
+        <ModelPicker settings={settings} status={status} onModel={(id) => void saveModel(id)} />
+        <Button variant="ghost" size="icon-sm" aria-label={t("history.title")} onClick={() => setHistoryOpen(true)}>
+          <HistoryIcon strokeWidth={1.75} />
+        </Button>
         <Button variant="ghost" size="icon-sm" aria-label={t("main.settings")} onClick={() => setSettingsOpen(true)}>
           <SettingsIcon strokeWidth={1.75} />
         </Button>
@@ -213,6 +223,7 @@ export function App() {
             placeholder={t("main.ask")}
             className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
+          <UsageRing status={status} />
           <Button
             size="icon"
             className="rounded-full bg-ember text-white hover:opacity-90 disabled:bg-none disabled:bg-secondary disabled:text-muted-foreground"
@@ -225,6 +236,7 @@ export function App() {
         </div>
       </footer>
 
+      <HistoryDrawer open={historyOpen} onOpenChange={setHistoryOpen} keepHistory={settings.keep_history} version={historyVersion} />
       <SettingsDrawer
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

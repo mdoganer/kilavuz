@@ -26,6 +26,9 @@ fn main() {
             commands::list_voices,
             commands::say_sample,
             commands::validate_hotkey,
+            commands::list_history,
+            commands::delete_history,
+            commands::clear_history,
             popup::hide_popup,
         ])
         .on_window_event(|window, event| {

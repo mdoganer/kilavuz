@@ -187,6 +187,7 @@ export function SettingsDrawer({
             [
               ["start_with_computer", "settings.autostart"],
               ["show_popup", "settings.popup"],
+              ["keep_history", "settings.history"],
               ["developer_mode", "settings.developer"],
             ] as const
           ).map(([k, label]) => (
