@@ -21,7 +21,7 @@ type St<'a> = tauri::State<'a, Mutex<AppState>>;
 pub struct StatusDto {
     pub state: State,
     pub readiness: Readiness,
-    pub harness: HarnessStatus,
+    pub harness: Option<HarnessStatus>,
     pub hotkey: HotkeyStatus,
     pub ui_lang: Lang,
     pub models: Vec<ModelChoice>,
@@ -131,7 +131,54 @@ pub fn refresh_harness_status(app: &AppHandle) {
     std::thread::spawn(move || {
         let settings = app.state::<Mutex<AppState>>().lock().unwrap().settings.clone();
         let status = harness_for(&settings).status();
-        app.state::<Mutex<AppState>>().lock().unwrap().harness_status = status.clone();
+        app.state::<Mutex<AppState>>().lock().unwrap().harness_status = Some(status.clone());
         emit(&app, UiEvent::Harness(status));
     });
+}
+
+/// Voices the app can download for `lang` (ids like `tr_TR-dfki-medium`).
+#[tauri::command]
+pub fn list_voices(lang: Lang) -> Vec<String> {
+    let prefix = match lang {
+        Lang::Tr => "tr_",
+        Lang::En => "en_",
+    };
+    models::MANIFEST
+        .iter()
+        .filter_map(|m| match m.kind {
+            models::ModelKind::Voice(v) if v.starts_with(prefix) => Some(v.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Speaks the locale's sample sentence with the chosen voice (only while idle).
+#[tauri::command]
+pub fn say_sample(state: St, lang: Lang) -> Result<(), String> {
+    let settings = {
+        let st = state.lock().unwrap();
+        if st.state() != State::Idle {
+            return Ok(());
+        }
+        st.settings.clone()
+    };
+    let text = crate::i18n::t(lang, "voice.sample");
+    std::thread::spawn(move || {
+        let dir = paths::models_dir(&settings);
+        let speaker = kilavuz_core::tts::Speaker::new(
+            &dir.join(format!("vits-piper-{}", settings.voice_tr)),
+            &dir.join(format!("vits-piper-{}", settings.voice_en)),
+        );
+        if let Ok(sp) = speaker {
+            use kilavuz_core::tts::Tts;
+            let _ = sp.speak(&text, &kilavuz_core::audio::StopFlag::new());
+        }
+    });
+    Ok(())
+}
+
+/// Checks a hotkey typed in settings; returns its normal spelling.
+#[tauri::command]
+pub fn validate_hotkey(hotkey: String) -> Result<String, String> {
+    crate::hotkey::parse_accelerator(&hotkey).map(|a| a.display())
 }
