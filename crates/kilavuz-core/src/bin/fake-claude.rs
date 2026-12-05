@@ -43,7 +43,7 @@ fn main() {
             "auth_error" => serde_json::json!({"type":"result","is_error":true,"result":"OAuth token has expired"}),
             _ => {
                 let q = v["message"]["content"][1]["text"].as_str().unwrap_or("");
-                serde_json::json!({"type":"result","is_error":false,"result":format!("echo: {q} #{turns}")})
+                serde_json::json!({"type":"result","is_error":false,"result":format!("echo: {q} #{turns}"),"usage":{"input_tokens":10,"cache_read_input_tokens":2,"output_tokens":3}})
             }
         };
         writeln!(out, "{result}").unwrap();

@@ -38,6 +38,13 @@ pub struct UsageWindow {
     pub limited: bool,
 }
 
+/// Tokens one answer used. Output includes thinking/reasoning; cache reads count as input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TokenCount {
+    pub input: u64,
+    pub output: u64,
+}
+
 /// The latest usage reading of one harness's subscription.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Usage {
@@ -83,6 +90,10 @@ pub trait Harness: Send {
     fn shutdown(&mut self);
     /// The subscription usage seen most recently (Claude reports it with each answer). Default: none.
     fn usage(&self) -> Option<Usage> {
+        None
+    }
+    /// The tokens of the last answer, handed over once. Default: none.
+    fn take_tokens(&mut self) -> Option<TokenCount> {
         None
     }
 }

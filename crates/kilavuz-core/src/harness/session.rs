@@ -2,7 +2,7 @@
 //! Claude Code and Antigravity CLI share this; a `Dialect` says how each one talks.
 
 use super::process::{command, default_extra_dirs, resolve_program, Output};
-use super::{Harness, HarnessError, HarnessStatus, ModelChoice, Usage, UsageWindow};
+use super::{Harness, HarnessError, HarnessStatus, ModelChoice, TokenCount, Usage, UsageWindow};
 use crate::prompt::PromptContext;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ const STDERR_KEEP: usize = 4096;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The turn is over.
-    Result { text: String, is_error: bool },
+    Result { text: String, is_error: bool, tokens: Option<TokenCount> },
     /// The subscription's limit windows (5-hour, weekly…).
     RateLimit(Vec<UsageWindow>),
     Other,
@@ -125,12 +125,14 @@ pub struct StreamHarness<D: Dialect> {
     turns: u32,
     /// The last rate-limit reading seen.
     usage: Option<Usage>,
+    /// Tokens of the last answer, until taken.
+    tokens: Option<TokenCount>,
 }
 
 impl<D: Dialect> StreamHarness<D> {
     /// `program: None` looks for `D::PROGRAM` on PATH and in the usual install folders.
     pub fn with_dialect(dialect: D, program: Option<PathBuf>, model: String, history_turns: u32, timeout: Duration, ctx: PromptContext) -> Self {
-        StreamHarness { dialect, program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, usage: None }
+        StreamHarness { dialect, program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, usage: None, tokens: None }
     }
 
     /// Extra environment for the child process (used by tests to steer fakes).
@@ -254,8 +256,9 @@ impl<D: Dialect> StreamHarness<D> {
             let left = deadline.saturating_duration_since(Instant::now());
             match session.lines.recv_timeout(left) {
                 Ok(Some(l)) => match D::parse(&l) {
-                    Some(Event::Result { text, is_error }) => {
+                    Some(Event::Result { text, is_error, tokens }) => {
                         self.turns += 1;
+                        self.tokens = tokens;
                         return Attempt::Answer(if is_error { Err(D::classify_error(&text)) } else { Ok(text) });
                     }
                     Some(Event::RateLimit(windows)) => {
@@ -351,6 +354,10 @@ impl<D: Dialect> Harness for StreamHarness<D> {
 
     fn usage(&self) -> Option<Usage> {
         self.usage.clone()
+    }
+
+    fn take_tokens(&mut self) -> Option<TokenCount> {
+        self.tokens.take()
     }
 
     fn shutdown(&mut self) {

@@ -3,7 +3,7 @@
 use crate::audio::{beep, Beep, Listener, StopFlag};
 use crate::capture::Capturer;
 use crate::error::{CoreError, UserError};
-use crate::harness::{Harness, Usage};
+use crate::harness::{Harness, TokenCount, Usage};
 use crate::lang::Lang;
 use crate::tts::Tts;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +52,8 @@ pub enum Event {
     Error(UserError),
     /// The harness's latest subscription usage, sent with each answer when it has one.
     Usage(Usage),
+    /// Tokens the last answer used, when the harness reports them.
+    Tokens(TokenCount),
 }
 
 /// JSON for the UI: `{"kind": "state"|"level"|"heard"|"answer"|"error"|"usage", ...}`.
@@ -80,6 +82,10 @@ impl serde::Serialize for Event {
             Event::Error(e) => {
                 m.serialize_entry("kind", "error")?;
                 m.serialize_entry("error", e)?;
+            }
+            Event::Tokens(t) => {
+                m.serialize_entry("kind", "tokens")?;
+                m.serialize_entry("tokens", t)?;
             }
             Event::Usage(u) => {
                 m.serialize_entry("kind", "usage")?;
@@ -277,17 +283,20 @@ impl Inner {
     }
 
     fn answer(&self, image: &[u8], question: String) {
-        let (result, usage) = {
+        let (result, usage, tokens) = {
             let mut h = self.harness.lock().unwrap();
             for change in self.pending.lock().unwrap().drain(..) {
                 change(h.as_mut());
             }
             let result = h.ask(image, &question);
-            (result, h.usage())
+            (result, h.usage(), h.take_tokens())
         };
         // Also after a failure: a "limit reached" answer still carries the new reading.
         if let Some(u) = usage {
             self.emit(Event::Usage(u));
+        }
+        if let Some(t) = tokens {
+            self.emit(Event::Tokens(t));
         }
         match result {
             Ok(answer) => {
@@ -320,7 +329,7 @@ mod tests {
     use crate::audio::{LevelStats, Listener, Recording, StopFlag};
     use crate::capture::Capturer;
     use crate::error::{CoreError, UserError};
-    use crate::harness::{Harness, HarnessError, HarnessStatus, ModelChoice, Usage, UsageWindow};
+    use crate::harness::{Harness, HarnessError, HarnessStatus, ModelChoice, TokenCount, Usage, UsageWindow};
     use crate::lang::Lang;
     use crate::prompt::PromptContext;
     use crate::tts::Tts;
@@ -365,7 +374,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration, models: Arc<Mutex<Vec<String>>>, usage: Option<Usage> }
+    struct FakeHarness { questions: Arc<Mutex<Vec<String>>>, results: Arc<Mutex<Vec<Result<String, HarnessError>>>>, delay: Duration, models: Arc<Mutex<Vec<String>>>, usage: Option<Usage>, tokens: Option<TokenCount> }
     impl Harness for FakeHarness {
         fn status(&self) -> HarnessStatus { HarnessStatus::default() }
         fn models(&self) -> Vec<ModelChoice> { vec![] }
@@ -380,6 +389,7 @@ mod tests {
         fn reset(&mut self) {}
         fn shutdown(&mut self) {}
         fn usage(&self) -> Option<Usage> { self.usage.clone() }
+        fn take_tokens(&mut self) -> Option<TokenCount> { self.tokens.take() }
     }
 
     #[derive(Clone, Default)]
@@ -685,4 +695,20 @@ mod tests {
         assert!(ev.contains(&Event::Error(UserError::NoSpeech)));
         assert!(t.elapsed() < Duration::from_secs(1), "release took {:?}", t.elapsed());
     }
+    #[test]
+    fn tokens_event_follows_usage() {
+        let mut rig = Rig::new();
+        rig.har.tokens = Some(TokenCount { input: 1, output: 2 });
+        let (o, rx) = rig.start("q", TalkMode::Hold);
+        o.handle(Input::Press);
+        let mut ev = wait_for(&rx, is_state(State::Listening), T);
+        o.handle(Input::Release);
+        ev.extend(wait_for(&rx, is_state(State::Idle), T));
+        let ev = non_level(ev);
+        let k = ev.iter().position(|e| *e == Event::Tokens(TokenCount { input: 1, output: 2 })).expect("tokens event");
+        let a = ev.iter().position(|e| matches!(e, Event::Answer { .. })).unwrap();
+        assert!(k < a);
+        assert_eq!(serde_json::to_value(Event::Tokens(TokenCount { input: 1, output: 2 })).unwrap(), serde_json::json!({"kind":"tokens","tokens":{"input":1,"output":2}}));
+    }
+
 }
