@@ -6,7 +6,8 @@ use kilavuz_core::harness::login::{self, LoginHandle, LoginStep};
 use kilavuz_core::harness::providers::{self, ProviderId};
 use kilavuz_core::harness::{process, HarnessError};
 use kilavuz_core::settings::Settings;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -76,28 +77,57 @@ impl Login for LoginHandle {
 
 /// The one sign-in that may run at a time (Tauri managed state).
 #[derive(Default)]
-pub struct Logins(Mutex<Option<(ProviderId, Box<dyn Login>)>>);
+pub struct Logins {
+    current: Mutex<Option<(ProviderId, Box<dyn Login>)>>,
+    /// Bumped for each new sign-in (and at shutdown): steps of older ones are dropped.
+    generation: Arc<AtomicU64>,
+}
 
 impl Logins {
-    /// Makes `login` the running sign-in, cancelling the one before it.
+    /// Starts a new generation and wraps `on_step` so it only forwards while that generation is
+    /// current. Call it for a new sign-in before starting it, so the old one's late steps
+    /// (its `Cancelled` too) never reach the UI.
+    pub fn gated(&self, on_step: Box<dyn Fn(LoginStep) + Send>) -> Box<dyn Fn(LoginStep) + Send> {
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let current = self.generation.clone();
+        Box::new(move |step| {
+            if current.load(Ordering::SeqCst) == gen {
+                on_step(step);
+            }
+        })
+    }
+
+    /// Makes `login` the running sign-in, cancelling (and so killing) the one before it.
     pub fn start(&self, id: ProviderId, login: Box<dyn Login>) {
-        let old = self.0.lock().unwrap_or_else(|e| e.into_inner()).replace((id, login));
+        let old = self.lock().replace((id, login));
         if let Some((_, old)) = old {
             old.cancel();
         }
     }
 
     pub fn submit_code(&self, code: &str) {
-        if let Some((_, l)) = &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let Some((_, l)) = &*self.lock() {
             l.submit_code(code);
         }
     }
 
+    /// Cancels the running sign-in; its `Cancelled` step is shown.
     pub fn cancel(&self) {
-        let cur = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let cur = self.lock().take();
         if let Some((_, l)) = cur {
             l.cancel();
         }
+    }
+
+    /// At app exit: drops the running sign-in, which kills its process, with no step sent.
+    pub fn shutdown(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let cur = self.lock().take();
+        drop(cur);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(ProviderId, Box<dyn Login>)>> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -185,7 +215,8 @@ pub fn provider_sign_in(app: AppHandle, logins: tauri::State<Logins>, id: Provid
     }
     let program = process::resolve_program(id.program(), &process::default_extra_dirs()).ok_or("not installed")?;
     let a = app.clone();
-    let on_step: Box<dyn Fn(LoginStep) + Send> = Box::new(move |step| {
+    // Gated first: from here on the previous sign-in's steps are dropped.
+    let on_step = logins.gated(Box::new(move |step| {
         // Claude opens the browser itself; agy only prints its link.
         if let (ProviderId::Antigravity, LoginStep::Url(u)) = (id, &step) {
             use tauri_plugin_opener::OpenerExt;
@@ -194,7 +225,7 @@ pub fn provider_sign_in(app: AppHandle, logins: tauri::State<Logins>, id: Provid
             }
         }
         send(&a, id, step.into());
-    });
+    }));
     let handle = match id {
         ProviderId::ClaudeCode => login::start_claude(&program, CLAUDE_POLL, CLAUDE_GIVE_UP, on_step),
         _ => login::start_agy(&program, on_step),
@@ -279,6 +310,57 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), vec!["a cancel", "b code 123", "b cancel"]);
         logins.cancel(); // nothing running now
         assert_eq!(log.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn superseded_login_steps_are_dropped() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let logins = Logins::default();
+        let forward = |tag: &'static str| {
+            let seen = seen.clone();
+            logins.gated(Box::new(move |s: LoginStep| seen.lock().unwrap().push((tag, s))))
+        };
+        let a = forward("a");
+        a(LoginStep::Waiting);
+        logins.start(ProviderId::ClaudeCode, Box::new(FakeLogin::default()));
+        let b = forward("b");
+        logins.start(ProviderId::ClaudeCode, Box::new(FakeLogin::default()));
+        b(LoginStep::Waiting);
+        a(LoginStep::Cancelled); // the superseded login's late steps
+        a(LoginStep::Url("old".into()));
+        logins.cancel();
+        b(LoginStep::Cancelled); // an explicit cancel of the current login still shows
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![("a", LoginStep::Waiting), ("b", LoginStep::Waiting), ("b", LoginStep::Cancelled)]
+        );
+    }
+
+    struct DropLogin(Arc<Mutex<Vec<String>>>);
+    impl Login for DropLogin {
+        fn submit_code(&self, _: &str) {}
+        fn cancel(&self) {
+            self.0.lock().unwrap().push("cancel".into());
+        }
+    }
+    impl Drop for DropLogin {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("drop".into());
+        }
+    }
+
+    #[test]
+    fn shutdown_drops_the_login_quietly() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let logins = Logins::default();
+        let s2 = seen.clone();
+        let step = logins.gated(Box::new(move |s: LoginStep| s2.lock().unwrap().push(s)));
+        logins.start(ProviderId::Antigravity, Box::new(DropLogin(log.clone())));
+        logins.shutdown();
+        assert_eq!(*log.lock().unwrap(), vec!["drop"]); // killed by Drop, no Cancelled
+        step(LoginStep::Failed("killed".into()));
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[test]

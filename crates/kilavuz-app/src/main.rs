@@ -74,6 +74,10 @@ fn main() {
             if let Some(st) = app.try_state::<Mutex<AppState>>() {
                 st.lock().unwrap().shutdown();
             }
+            // Exit does not drop managed state: kill a running sign-in's process here.
+            if let Some(logins) = app.try_state::<providers::Logins>() {
+                logins.shutdown();
+            }
         }
     });
 }
