@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ProviderCard, useProviders } from "@/ProviderCard";
 
 export function ConnectScreen({ onDone, onStatus }: { onDone: () => void; onStatus?: () => void }) {
-  const { statuses, live, refresh } = useProviders(onStatus);
+  const { statuses, live, refresh, fail } = useProviders(onStatus);
   const any = statuses.some((p) => p.connected_at != null || live[p.id]?.step === "connected");
   return (
     <div className="m-auto flex w-full max-w-sm flex-col gap-3 overflow-y-auto py-2">
@@ -13,11 +13,13 @@ export function ConnectScreen({ onDone, onStatus }: { onDone: () => void; onStat
         <p className="text-xs text-muted-foreground">{t("connect.intro")}</p>
       </div>
       {statuses.map((p) => (
-        <ProviderCard key={p.id} p={p} live={live[p.id]} inSettings={false} onRefresh={() => void refresh()} />
+        <ProviderCard key={p.id} p={p} live={live[p.id]} inSettings={false} onRefresh={() => void refresh()} onFail={fail} />
       ))}
-      <Button variant={any ? "default" : "ghost"} size="sm" className="self-center" onClick={onDone}>
-        {t(any ? "connect.continue" : "connect.skip")}
-      </Button>
+      {any && (
+        <Button size="sm" className="self-center" onClick={onDone}>
+          {t("connect.continue")}
+        </Button>
+      )}
     </div>
   );
 }

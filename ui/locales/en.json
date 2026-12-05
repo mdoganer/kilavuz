@@ -100,7 +100,6 @@
   "connect.title": "Connect an AI",
   "connect.intro": "Pick one and sign in. Kılavuz asks it one test question.",
   "connect.continue": "Continue",
-  "connect.skip": "Skip for now",
   "providers.not_installed": "Not installed",
   "providers.install": "How to install",
   "providers.check_again": "Check again",

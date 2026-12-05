@@ -53,6 +53,24 @@ export interface ProvidersState {
   statuses: api.ProviderDto[];
   live: Partial<Record<api.ProviderId, Live>>;
   refresh: () => Promise<void>;
+  /** A command was rejected: show it on the card (or, if not installed, re-check). */
+  fail: (id: api.ProviderId, err: unknown, during: "signin" | "test") => void;
+}
+
+/** True when the saved state contradicts a finished live step: the DTO is then the truth. */
+function stale(p: api.ProviderDto, l: Live): boolean {
+  const signedOut = p.id === "opencode" ? false : p.signed_in === false;
+  switch (l.step) {
+    case "connected":
+      return !p.installed || p.connected_at == null;
+    case "signed_in":
+      return !p.installed || signedOut || p.connected_at != null;
+    case "failed":
+      if (!p.installed) return true;
+      return l.during === "test" ? signedOut : p.signed_in === true;
+    default:
+      return false;
+  }
 }
 
 /** Statuses and live steps for the cards. Re-fetches on window focus (also the main status, for
@@ -67,11 +85,34 @@ export function useProviders(onStatus?: () => void): ProvidersState {
 
   const refresh = useCallback(async () => {
     try {
-      setStatuses(await api.providerStatuses());
+      const list = await api.providerStatuses();
+      setStatuses(list);
+      // Drop finished steps the saved state now contradicts.
+      setLive((l) => {
+        const next = { ...l };
+        let changed = false;
+        for (const p of list) {
+          const cur = next[p.id];
+          if (cur && stale(p, cur)) {
+            delete next[p.id];
+            changed = true;
+          }
+        }
+        return changed ? next : l;
+      });
     } catch {
       /* keep the last list */
     }
   }, []);
+
+  const fail = useCallback(
+    (id: api.ProviderId, err: unknown, during: "signin" | "test") => {
+      const detail = String(err);
+      if (detail.includes("not installed")) return void refresh();
+      setLive((l) => ({ ...l, [id]: { step: "failed", detail, during } }));
+    },
+    [refresh],
+  );
 
   useEffect(() => {
     void refresh();
@@ -99,21 +140,7 @@ export function useProviders(onStatus?: () => void): ProvidersState {
         return next;
       });
       if (["signed_in", "connected", "failed", "cancelled"].includes(s.step)) {
-        void refresh().then(() => {
-          // A test that failed because the tool is signed out goes back to "Not signed in".
-          if (s.step === "failed" && prev?.during === "test") {
-            void api.providerStatuses().then((list) => {
-              const p = list.find((x) => x.id === id);
-              if (p && p.installed && p.signed_in === false) {
-                setLive((l) => {
-                  const next = { ...l };
-                  delete next[id];
-                  return next;
-                });
-              }
-            });
-          }
-        });
+        void refresh();
         statusRef.current?.();
       }
     });
@@ -123,7 +150,7 @@ export function useProviders(onStatus?: () => void): ProvidersState {
     };
   }, [refresh]);
 
-  return { statuses, live, refresh };
+  return { statuses, live, refresh, fail };
 }
 
 const ICONS = { claude_code: AsteriskIcon, antigravity: SparklesIcon, opencode: TerminalIcon } as const;
@@ -139,12 +166,14 @@ export function ProviderCard({
   inSettings,
   inUse,
   onRefresh,
+  onFail,
 }: {
   p: api.ProviderDto;
   live: Live | undefined;
   inSettings: boolean;
   inUse?: boolean;
   onRefresh?: () => void;
+  onFail?: ProvidersState["fail"];
 }) {
   const view = cardView(p, live);
   const Icon = ICONS[p.id];
@@ -166,14 +195,14 @@ export function ProviderCard({
     if (view.kind !== "signing_in") setCode("");
   }, [view.kind]);
 
-  const run = (f: () => Promise<unknown>) => {
+  const run = (f: () => Promise<unknown>, during: "signin" | "test" = "signin") => {
     setBusy(true);
     f()
-      .catch(() => undefined)
+      .catch((err) => onFail?.(p.id, err, during))
       .finally(() => setBusy(false));
   };
   const signIn = () => run(() => api.providerSignIn(p.id));
-  const test = () => run(() => api.providerTest(p.id));
+  const test = () => run(() => api.providerTest(p.id), "test");
   const name = p.name;
 
   let line: string;
@@ -226,7 +255,7 @@ export function ProviderCard({
           {view.url && !expired && (
             <Button size="sm" variant="ghost" onClick={() => void openUrl(view.url!)}>{t("providers.open_again")}</Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => void api.providerCancel()}>{t("providers.cancel")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => run(() => api.providerCancel())}>{t("providers.cancel")}</Button>
         </>
       );
       break;
@@ -279,7 +308,7 @@ export function ProviderCard({
                 void api
                   .opencodeConnectTerminal()
                   .then(setCmd)
-                  .catch(() => undefined)
+                  .catch((err) => onFail?.(p.id, err, "signin"))
               }
             >
               {t("providers.connect_provider")}
