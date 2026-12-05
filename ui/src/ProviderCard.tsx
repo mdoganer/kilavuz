@@ -271,12 +271,17 @@ export function ProviderCard({
     case "connected":
       line = t("providers.connected");
       extra = view.answer ? <p className="line-clamp-3 text-xs text-muted-foreground">{view.answer}</p> : null;
-      buttons =
-        inSettings && !inUse ? (
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(() => api.providerUse(p.id))}>{t("providers.use")}</Button>
-        ) : inSettings ? (
-          <span className="text-xs text-[var(--ember-orange)]">{t("providers.in_use")}</span>
-        ) : null;
+      // A connected provider can be tested again (e.g. after signing in anew).
+      buttons = inSettings ? (
+        <>
+          {inUse ? (
+            <span className="text-xs text-[var(--ember-orange)]">{t("providers.in_use")}</span>
+          ) : (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(() => api.providerUse(p.id))}>{t("providers.use")}</Button>
+          )}
+          <Button size="sm" variant="ghost" disabled={busy} onClick={test}>{t("providers.test")}</Button>
+        </>
+      ) : null;
       break;
     case "failed":
       line = t("providers.failed");
