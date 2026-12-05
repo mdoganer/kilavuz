@@ -1,8 +1,23 @@
-//! Pure helpers for signing users in to AI CLI tools.
+//! Signing users in to AI CLI tools: pure helpers and drivers that run each tool's own login.
+
+use super::process::{command, run_capture, tail};
+use super::session::kill_tree;
+use serde::Serialize;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The first `https://accounts.google.com/` URL in `text`, up to whitespace.
 pub fn extract_auth_url(text: &str) -> Option<String> {
-    let start = text.find("https://accounts.google.com/")?;
+    find_url(text, "https://accounts.google.com/")
+}
+
+fn find_url(text: &str, prefix: &str) -> Option<String> {
+    let start = text.find(prefix)?;
     let rest = &text[start..];
     let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     Some(rest[..end].to_string())
@@ -73,6 +88,253 @@ pub fn terminal_command(
         }
     }
     None
+}
+
+/// Progress of a sign-in, as sent to the UI. `SignedIn`, `Failed` and `Cancelled` end it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "step", content = "detail", rename_all = "snake_case")]
+pub enum LoginStep {
+    Waiting,
+    Url(String),
+    NeedCode,
+    SignedIn,
+    Failed(String),
+    Cancelled,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// State shared by a sign-in's handle and its threads.
+struct Shared {
+    /// Feeds the thread that calls `on_step`; `None` after a terminal step or once the handle is dropped.
+    steps: Mutex<Option<Sender<LoginStep>>>,
+    child: Mutex<Option<Child>>,
+    stdin: Mutex<Option<ChildStdin>>,
+    /// A code was asked for and not yet given.
+    wants_code: AtomicBool,
+    code_sent: AtomicBool,
+    /// Dropped to wake the polling thread and make it stop.
+    stop: Mutex<Option<Sender<()>>>,
+}
+
+impl Shared {
+    fn new(on_step: Box<dyn Fn(LoginStep) + Send>) -> (Arc<Shared>, std::sync::mpsc::Receiver<()>) {
+        let (tx, rx) = channel();
+        // Steps arrive in order on one thread, and `on_step` never runs under our locks.
+        std::thread::spawn(move || rx.into_iter().for_each(on_step));
+        let (stop_tx, stop_rx) = channel();
+        let shared = Shared {
+            steps: Mutex::new(Some(tx)),
+            child: Mutex::new(None),
+            stdin: Mutex::new(None),
+            wants_code: AtomicBool::new(false),
+            code_sent: AtomicBool::new(false),
+            stop: Mutex::new(Some(stop_tx)),
+        };
+        (Arc::new(shared), stop_rx)
+    }
+
+    fn send(&self, step: LoginStep) {
+        if let Some(tx) = lock(&self.steps).as_ref() {
+            let _ = tx.send(step);
+        }
+    }
+
+    /// Sends a terminal step; false (and nothing sent) if the sign-in already ended.
+    fn finish(&self, step: LoginStep) -> bool {
+        match lock(&self.steps).take() {
+            Some(tx) => {
+                let _ = tx.send(step);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Keeps `child` so it can be killed; kills it right away if the sign-in was already stopped.
+    fn adopt(&self, mut child: Child) -> bool {
+        let mut slot = lock(&self.child);
+        if lock(&self.stop).is_none() {
+            kill_tree(&mut child);
+            return false;
+        }
+        *slot = Some(child);
+        true
+    }
+
+    /// Stops polling and kills the login process.
+    fn stop(&self) {
+        lock(&self.stop).take();
+        if let Some(mut c) = lock(&self.child).take() {
+            kill_tree(&mut c);
+        }
+        lock(&self.stdin).take();
+    }
+}
+
+/// A running sign-in. Dropping it kills the login process without sending a step.
+pub struct LoginHandle(Arc<Shared>);
+
+impl LoginHandle {
+    /// Gives the code the user pasted. Ignored unless the driver sent `NeedCode` and is still waiting.
+    pub fn submit_code(&self, code: &str) {
+        if lock(&self.0.steps).is_none() || !self.0.wants_code.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        if let Some(mut stdin) = lock(&self.0.stdin).take() {
+            self.0.code_sent.store(true, Ordering::SeqCst);
+            let _ = stdin.write_all(format!("{}\n", normalize_code(code)).as_bytes());
+            let _ = stdin.flush();
+        }
+    }
+
+    /// Stops the sign-in and sends `Cancelled`; does nothing once it has ended.
+    pub fn cancel(&self) {
+        if self.0.finish(LoginStep::Cancelled) {
+            self.0.stop();
+        }
+    }
+}
+
+impl Drop for LoginHandle {
+    fn drop(&mut self) {
+        lock(&self.0.steps).take();
+        self.0.stop();
+    }
+}
+
+/// A JSON object in `text`: all of it, or else its last line that is one.
+fn parse_json(text: &str) -> Option<serde_json::Value> {
+    let t = text.trim();
+    serde_json::from_str::<serde_json::Value>(t)
+        .ok()
+        .or_else(|| t.lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok()))
+        .filter(|v| v.is_object())
+}
+
+fn claude_logged_in(program: &Path) -> bool {
+    let mut c = command(program);
+    c.args(["auth", "status", "--json"]);
+    let out = run_capture(c, Duration::from_secs(10)).ok();
+    out.and_then(|o| parse_json(&o.stdout)).and_then(|v| v.get("loggedIn")?.as_bool()) == Some(true)
+}
+
+/// Runs `claude auth login` and polls `auth status --json` every `poll` until signed in or `give_up`.
+pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: Box<dyn Fn(LoginStep) + Send>) -> LoginHandle {
+    let (shared, stop_rx) = Shared::new(on_step);
+    let (s, program) = (shared.clone(), program.to_path_buf());
+    std::thread::spawn(move || {
+        s.send(LoginStep::Waiting);
+        let mut cmd = command(&program);
+        cmd.args(["auth", "login"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                s.finish(LoginStep::Failed(e.to_string()));
+                return;
+            }
+        };
+        let pipes: [Option<Box<dyn Read + Send>>; 2] =
+            [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
+        if !s.adopt(child) {
+            return;
+        }
+        let url_sent = Arc::new(AtomicBool::new(false));
+        for pipe in pipes.into_iter().flatten() {
+            let (s, url_sent) = (s.clone(), url_sent.clone());
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    if let Some(u) = find_url(&line, "https://") {
+                        if !url_sent.swap(true, Ordering::SeqCst) {
+                            s.send(LoginStep::Url(u));
+                        }
+                    }
+                }
+            });
+        }
+        let deadline = Instant::now() + give_up;
+        loop {
+            let step = if claude_logged_in(&program) {
+                Some(LoginStep::SignedIn)
+            } else if Instant::now() >= deadline {
+                Some(LoginStep::Failed("timed out".into()))
+            } else {
+                None
+            };
+            if let Some(step) = step {
+                if s.finish(step) {
+                    s.stop();
+                }
+                return;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !matches!(stop_rx.recv_timeout(poll.min(left)), Err(RecvTimeoutError::Timeout)) {
+                return; // cancelled or dropped
+            }
+        }
+    });
+    LoginHandle(shared)
+}
+
+/// Runs `agy -p=hi --output-format json`, which asks for a code on stdin when signed out.
+pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> LoginHandle {
+    let (shared, _) = Shared::new(on_step);
+    let (s, program): (_, PathBuf) = (shared.clone(), program.to_path_buf());
+    std::thread::spawn(move || {
+        let mut cmd = command(&program);
+        cmd.args(["-p=hi", "--output-format", "json"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                s.finish(LoginStep::Failed(e.to_string()));
+                return;
+            }
+        };
+        let (mut stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+        *lock(&s.stdin) = child.stdin.take();
+        if !s.adopt(child) {
+            return;
+        }
+        let out = std::thread::spawn(move || {
+            let mut t = String::new();
+            let _ = stdout.read_to_string(&mut t);
+            t
+        });
+        let (mut err_text, mut url_shown) = (String::new(), false);
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if !url_shown {
+                if let Some(u) = extract_auth_url(&line) {
+                    url_shown = true;
+                    s.send(LoginStep::Url(u));
+                    s.wants_code.store(true, Ordering::SeqCst);
+                    s.send(LoginStep::NeedCode);
+                }
+            }
+            err_text.push_str(&line);
+            err_text.push('\n');
+        }
+        let out = out.join().unwrap_or_default();
+        if let Some(mut c) = lock(&s.child).take() {
+            let _ = c.wait();
+        }
+        s.wants_code.store(false, Ordering::SeqCst);
+        let json = parse_json(&out);
+        let error = json.as_ref().and_then(|v| v.get("error")?.as_str()).filter(|e| !e.is_empty());
+        let step = if json.as_ref().and_then(|v| v.get("status")?.as_str()) == Some("SUCCESS") {
+            LoginStep::SignedIn
+        } else if url_shown && !s.code_sent.load(Ordering::SeqCst) {
+            LoginStep::Failed("timed out".into())
+        } else if let Some(e) = error {
+            LoginStep::Failed(e.to_string())
+        } else {
+            let t = tail(&err_text, 300);
+            LoginStep::Failed(if t.is_empty() { "sign-in failed".into() } else { t })
+        };
+        s.finish(step);
+    });
+    LoginHandle(shared)
 }
 
 #[cfg(test)]
