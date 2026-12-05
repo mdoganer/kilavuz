@@ -22,11 +22,19 @@ because it would sign the owner out of their account.
 - Login is stored outside `$HOME` (a fake HOME still saw agy as signed in),
   probably the OS keyring.
 
-## OPEN (check in the Task 7 smoke test, by the owner)
+## Checked 2026-12-05 on a signed-out account (agy 1.5.22, Linux)
 
-- Whether writing `<code>\n` to stdin completes the login.
-- What the success output and the wrong-code output look like.
-- Whether the 60 s wait is fixed.
+- **stdin type matters.** With stdin on a pipe, a signed-out `agy -p=hi --output-format json`
+  refuses at once (`Error: authentication required. Run 'agy' to log in, then retry.`) and never
+  prints the URL. With stdin on `/dev/null` it prints the URL and the paste prompt but cannot read a
+  code. On a pseudo-terminal it prints the URL and reads the code from the terminal.
+- **Browser sign-in alone is not enough.** The Google page ends with "paste the code into the
+  application"; agy does not pick up the sign-in by itself within its 60 s wait.
+- **A wrong code** on the terminal gives `Error: authentication failed: token exchange failed: oauth2:
+  "invalid_grant" "Malformed auth code."` on the terminal, then the usual ERROR JSON.
+- **The in-app flow works.** `start_agy` runs agy on a pseudo-terminal (portable-pty) and sends the
+  pasted code with Enter (`\r`): the owner signed in from the Antigravity card with a real code
+  (commit 77a9c7a).
+- `/logout` only works in an interactive `agy` session; print mode refuses it.
 
-If the stdin paste does not work, fall back per the spec: Task 3's `start_agy`
-becomes `terminal_command(&["agy"], …)` and the paste UI in Task 6 is dropped.
+Still open: Windows (ConPTY) has not been tried.
