@@ -384,7 +384,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/usage.json");
         assert_eq!(load_usage(&path), None);
-        let u = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.4, resets_at: 7, limited: false }], read_at: 3 };
+        let u = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { group: None, kind: "five_hour".into(), used: 0.4, resets_at: 7, limited: false }], read_at: 3 };
         save_usage(&path, &u);
         assert_eq!(load_usage(&path), Some(u));
         std::fs::write(&path, "not json").unwrap();

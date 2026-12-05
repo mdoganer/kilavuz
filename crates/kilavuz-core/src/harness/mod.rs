@@ -36,6 +36,9 @@ pub struct UsageWindow {
     pub resets_at: i64,
     /// The provider is refusing requests in this window.
     pub limited: bool,
+    /// The provider's group of models sharing this limit (Antigravity: "Gemini Models", …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Tokens one answer used. Output includes thinking/reasoning; cache reads count as input.

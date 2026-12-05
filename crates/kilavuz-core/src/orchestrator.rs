@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn usage_is_reported_before_the_answer() {
         let mut rig = Rig::new();
-        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.3, resets_at: 9, limited: false }], read_at: 1 };
+        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { group: None, kind: "five_hour".into(), used: 0.3, resets_at: 9, limited: false }], read_at: 1 };
         rig.har.usage = Some(usage.clone());
         let (o, rx) = rig.start("q", TalkMode::Hold);
         o.handle(Input::Press);
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn usage_event_json() {
-        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { kind: "five_hour".into(), used: 0.5, resets_at: 9, limited: false }], read_at: 1 };
+        let usage = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { group: None, kind: "five_hour".into(), used: 0.5, resets_at: 9, limited: false }], read_at: 1 };
         assert_eq!(
             serde_json::to_value(Event::Usage(usage)).unwrap(),
             serde_json::json!({"kind":"usage","usage":{"harness":"claude_code","read_at":1,"windows":[{"kind":"five_hour","used":0.5,"resets_at":9,"limited":false}]}})
