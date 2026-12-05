@@ -43,6 +43,8 @@ export function cardView(p: api.ProviderDto, live: Live | undefined): CardView {
     }
   }
   if (!p.installed) return { kind: "not_installed" };
+  // Signed out beats an old passed test: the tool cannot answer now.
+  if (p.id !== "opencode" && p.signed_in === false) return { kind: "signed_out" };
   if (p.connected_at != null) return { kind: "connected" };
   // OpenCode has no sign-in of its own: unknown counts as ready.
   if (p.id === "opencode" ? p.signed_in !== false : p.signed_in === true) return { kind: "signed_in" };

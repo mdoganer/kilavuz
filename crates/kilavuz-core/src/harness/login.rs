@@ -5,7 +5,7 @@ use super::session::kill_tree;
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -112,11 +112,42 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// State shared by a sign-in's handle and its threads.
+/// A login process the driver can poll and kill.
+trait LoginProc: Send {
+    /// True once it has exited (it is reaped then).
+    fn exited(&mut self) -> bool;
+    /// Kills it (and on Windows its children) and reaps it.
+    fn kill(&mut self);
+}
+
+impl LoginProc for Child {
+    fn exited(&mut self) -> bool {
+        !matches!(self.try_wait(), Ok(None))
+    }
+    fn kill(&mut self) {
+        kill_tree(self);
+    }
+}
+
+/// agy runs on a pseudo-terminal: signed out, it asks for the code only when its input is a terminal.
+struct PtyProc(Box<dyn portable_pty::Child + Send + Sync>);
+
+impl LoginProc for PtyProc {
+    fn exited(&mut self) -> bool {
+        !matches!(self.0.try_wait(), Ok(None))
+    }
+    fn kill(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct Shared {
     /// Feeds the thread that calls `on_step`; `None` after a terminal step or once the handle is dropped.
     steps: Mutex<Option<Sender<LoginStep>>>,
-    child: Mutex<Option<Child>>,
-    stdin: Mutex<Option<ChildStdin>>,
+    child: Mutex<Option<Box<dyn LoginProc>>>,
+    /// Where a pasted code goes (agy's terminal).
+    stdin: Mutex<Option<Box<dyn Write + Send>>>,
     /// A code was asked for and not yet given.
     wants_code: AtomicBool,
     code_sent: AtomicBool,
@@ -159,10 +190,10 @@ impl Shared {
     }
 
     /// Keeps `child` so it can be killed; kills it right away if the sign-in was already stopped.
-    fn adopt(&self, mut child: Child) -> bool {
+    fn adopt(&self, mut child: Box<dyn LoginProc>) -> bool {
         let mut slot = lock(&self.child);
         if lock(&self.stop).is_none() {
-            kill_tree(&mut child);
+            child.kill();
             return false;
         }
         *slot = Some(child);
@@ -173,7 +204,7 @@ impl Shared {
     fn stop(&self) {
         lock(&self.stop).take();
         if let Some(mut c) = lock(&self.child).take() {
-            kill_tree(&mut c);
+            c.kill();
         }
         lock(&self.stdin).take();
     }
@@ -190,7 +221,8 @@ impl LoginHandle {
         }
         if let Some(mut stdin) = lock(&self.0.stdin).take() {
             self.0.code_sent.store(true, Ordering::SeqCst);
-            let _ = stdin.write_all(format!("{}\n", normalize_code(code)).as_bytes());
+            // Enter on a terminal is a carriage return.
+            let _ = stdin.write_all(format!("{}\r", normalize_code(code)).as_bytes());
             let _ = stdin.flush();
         }
     }
@@ -243,7 +275,7 @@ pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: 
         };
         let pipes: [Option<Box<dyn Read + Send>>; 2] =
             [child.stdout.take().map(|p| Box::new(p) as _), child.stderr.take().map(|p| Box::new(p) as _)];
-        if !s.adopt(child) {
+        if !s.adopt(Box::new(child)) {
             return;
         }
         let (url_sent, output) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(String::new())));
@@ -269,7 +301,7 @@ pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: 
         let deadline = Instant::now() + give_up;
         loop {
             // Checked before the status poll, so that poll is the final word once login has exited.
-            let exited = matches!(lock(&s.child).as_mut().map(|c| c.try_wait()), Some(Ok(Some(_))));
+            let exited = lock(&s.child).as_mut().map(|c| c.exited()) == Some(true);
             let step = if claude_logged_in(&program) {
                 Some(LoginStep::SignedIn)
             } else if exited {
@@ -300,33 +332,36 @@ pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: 
     LoginHandle(shared)
 }
 
-/// Runs `agy -p=hi --output-format json`, which asks for a code on stdin when signed out.
+/// Runs `agy -p=hi --output-format json` on a pseudo-terminal. Signed out, agy prints the Google
+/// sign-in URL and reads the code from its terminal (with a pipe it refuses at once).
 pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> LoginHandle {
-    let (shared, stop_rx) = Shared::new(on_step);
+    // A stop shows up as the child slot emptied by `stop()`; the wake-up channel is not needed.
+    let (shared, _wake) = Shared::new(on_step);
     let (s, program): (_, PathBuf) = (shared.clone(), program.to_path_buf());
     std::thread::spawn(move || {
         s.send(LoginStep::Waiting);
-        let mut cmd = command(&program);
-        cmd.args(["-p=hi", "--output-format", "json"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
+        let (child, master, reader) = match spawn_on_pty(&program, &["-p=hi", "--output-format", "json"]) {
+            Ok(p) => p,
             Err(e) => {
-                s.finish(LoginStep::Failed(e.to_string()));
+                s.finish(LoginStep::Failed(e));
                 return;
             }
         };
-        let (mut stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
-        *lock(&s.stdin) = child.stdin.take();
+        match master.take_writer() {
+            Ok(w) => *lock(&s.stdin) = Some(w),
+            Err(e) => {
+                let mut child = child;
+                child.kill();
+                s.finish(LoginStep::Failed(e.to_string()));
+                return;
+            }
+        }
         if !s.adopt(child) {
             return;
         }
-        let out = std::thread::spawn(move || {
-            let mut t = String::new();
-            let _ = stdout.read_to_string(&mut t);
-            t
-        });
-        let (mut err_text, mut url_shown) = (String::new(), false);
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        let lines = read_lines(reader);
+        let (mut text, mut url_shown) = (String::new(), false);
+        let mut take = |line: String, text: &mut String| {
             if !url_shown {
                 if let Some(u) = extract_auth_url(&line) {
                     url_shown = true;
@@ -335,24 +370,36 @@ pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> Logi
                     s.send(LoginStep::NeedCode);
                 }
             }
-            err_text.push_str(&line);
-            err_text.push('\n');
-        }
-        let out = out.join().unwrap_or_default();
-        // Polled, never waited on under the lock: a cancel meanwhile must be able to kill it.
+            text.push_str(&line);
+            text.push('\n');
+        };
+        // Lines until agy exits or the sign-in is stopped. The child is never waited on under the
+        // lock: a cancel meanwhile must be able to kill it.
         loop {
-            {
-                let mut slot = lock(&s.child);
-                if !matches!(slot.as_mut().map(|c| c.try_wait()), Some(Ok(None))) {
-                    slot.take(); // exited, or already killed and reaped by a cancel
+            match lines.recv_timeout(Duration::from_millis(20)) {
+                Ok(line) => take(line, &mut text),
+                Err(RecvTimeoutError::Disconnected) => {}
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let mut slot = lock(&s.child);
+            match slot.as_mut().map(|c| c.exited()) {
+                Some(false) => {}
+                Some(true) => {
+                    slot.take();
                     break;
                 }
+                None => return, // stopped: killed and reaped by cancel or drop
             }
-            // Wakes at once when the sign-in is stopped.
-            let _ = stop_rx.recv_timeout(Duration::from_millis(20));
         }
+        // Output still in the terminal after exit; Windows only ends the reader once the terminal is closed.
+        let quiet_until = Instant::now() + Duration::from_millis(500);
+        while let Ok(line) = lines.recv_timeout(quiet_until.saturating_duration_since(Instant::now())) {
+            take(line, &mut text);
+        }
+        drop(master);
+        lock(&s.stdin).take();
         s.wants_code.store(false, Ordering::SeqCst);
-        let json = parse_json(&out);
+        let json = parse_json(&text);
         let error = json.as_ref().and_then(|v| v.get("error")?.as_str()).filter(|e| !e.is_empty());
         let step = if json.as_ref().and_then(|v| v.get("status")?.as_str()) == Some("SUCCESS") {
             LoginStep::SignedIn
@@ -361,7 +408,7 @@ pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> Logi
         } else if let Some(e) = error {
             LoginStep::Failed(e.to_string())
         } else {
-            let t = tail(&err_text, 300);
+            let t = tail(&text, 300);
             LoginStep::Failed(if t.is_empty() { "sign-in failed".into() } else { t })
         };
         s.finish(step);
@@ -369,9 +416,93 @@ pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> Logi
     LoginHandle(shared)
 }
 
+/// Starts `program args` on a new pseudo-terminal, wide enough that the long sign-in URL is never wrapped.
+#[allow(clippy::type_complexity)]
+fn spawn_on_pty(program: &Path, args: &[&str]) -> Result<(Box<dyn LoginProc>, Box<dyn portable_pty::MasterPty + Send>, Box<dyn Read + Send>), String> {
+    let pair = portable_pty::native_pty_system()
+        .openpty(portable_pty::PtySize { rows: 24, cols: 4000, pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| e.to_string())?;
+    let mut cmd = portable_pty::CommandBuilder::new(program);
+    cmd.args(args);
+    if let Ok(dir) = std::env::current_dir() {
+        cmd.cwd(dir);
+    }
+    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    // Only the child keeps the terminal's other end: its exit then ends our reads (EIO) on Unix.
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    Ok((Box::new(PtyProc(child)), pair.master, reader))
+}
+
+/// The terminal's output as lines, with carriage returns and escape sequences removed.
+fn read_lines(mut reader: Box<dyn Read + Send>) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let (mut buf, mut pending) = ([0u8; 4096], Vec::new());
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            pending.extend_from_slice(&buf[..n]);
+            while let Some(i) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=i).collect();
+                if tx.send(clean_line(&line)).is_err() {
+                    return;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let _ = tx.send(clean_line(&pending));
+        }
+    });
+    rx
+}
+
+/// Terminal output as plain text: ANSI/OSC escape sequences and carriage returns dropped.
+pub fn clean_line(raw: &[u8]) -> String {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: parameters, then one final byte in @..~
+                Some('[') => {
+                    for d in chars.by_ref() {
+                        if ('@'..='~').contains(&d) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: up to BEL or ESC \
+                Some(']') => {
+                    while let Some(d) = chars.next() {
+                        if d == '\u{7}' || (d == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' | '\n' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_line_drops_escapes_and_carriage_returns() {
+        assert_eq!(clean_line(b"\x1b[1;32mhello\x1b[0m world\r\n"), "hello world");
+        assert_eq!(clean_line(b"\x1b]0;title\x07  https://accounts.google.com/o?a=1\r\n"), "  https://accounts.google.com/o?a=1");
+        assert_eq!(clean_line(b"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\"), "link");
+        assert_eq!(clean_line("Işık\r\n".as_bytes()), "Işık");
+    }
 
     #[test]
     fn extracts_the_google_url() {
