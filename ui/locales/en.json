@@ -170,5 +170,13 @@
   "providers.copy_hint": "Run this in a terminal:",
   "providers.copied": "Copied",
   "providers.not_connected": "not connected",
-  "ai.sign_in": "Sign in"
+  "ai.sign_in": "Sign in",
+  "settings.section.usage": "Usage",
+  "subs.no_limits": "OpenCode doesn't report limits.",
+  "usage.today": "Today",
+  "usage.week": "Last 7 days",
+  "usage.tokens": "{input} in · {output} out",
+  "usage.by_model": "By model, last 7 days",
+  "usage.none": "No questions yet.",
+  "usage.no_limits_yet": "No limit reading yet: it appears after your next question."
 }

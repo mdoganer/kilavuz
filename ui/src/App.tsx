@@ -270,7 +270,7 @@ export function App() {
             placeholder={t("main.ask")}
             className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
-          {settings.harness === "claude_code" && <UsageRing status={status} />}
+          {settings.harness !== "command" && <UsageRing settings={settings} status={status} />}
           <Button
             size="icon"
             className="rounded-full bg-ember text-white hover:opacity-90 disabled:bg-none disabled:bg-secondary disabled:text-muted-foreground"

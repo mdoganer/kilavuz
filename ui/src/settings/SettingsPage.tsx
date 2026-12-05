@@ -11,6 +11,7 @@ import { ROWS, SECTIONS, rowDesc, rowText, rowTitle, type RowCtx, type RowDef, t
 import { filterRows, visibleRows } from "./search";
 import { SettingCard, SettingRow } from "./SettingRow";
 import { useApplySetting } from "./useApplySetting";
+import { UsageSection } from "./UsageSection";
 
 function Rows({ rows, ctx }: { rows: RowDef[]; ctx: RowCtx }) {
   return (
@@ -112,7 +113,7 @@ export function SettingsPage({
           ) : (
             <>
               <h1 className="text-2xl font-semibold">{t(`settings.section.${section}`)}</h1>
-              <Rows rows={rows.filter((r) => r.section === section)} ctx={ctx} />
+              {section === "usage" ? <UsageSection /> : <Rows rows={rows.filter((r) => r.section === section)} ctx={ctx} />}
             </>
           )}
         </div>
