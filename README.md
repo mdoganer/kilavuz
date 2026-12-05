@@ -22,16 +22,16 @@ Pick the package for your distribution:
 
 - **Debian / Ubuntu and derivatives** (`.deb`):
   ```sh
-  sudo apt install ./Kılavuz_*_amd64.deb
+  sudo apt install ./Kilavuz_*_amd64.deb
   ```
 - **Fedora / openSUSE and derivatives** (`.rpm`):
   ```sh
-  sudo dnf install ./Kılavuz-*.x86_64.rpm
+  sudo dnf install ./Kilavuz-*.x86_64.rpm
   ```
 - **Any distribution** (`.AppImage`):
   ```sh
-  chmod +x Kılavuz_*_amd64.AppImage
-  ./Kılavuz_*_amd64.AppImage
+  chmod +x Kilavuz_*_amd64.AppImage
+  ./Kilavuz_*_amd64.AppImage
   ```
 
 The tray icon needs the AppIndicator library. Most desktops already have it. If the icon doesn't
