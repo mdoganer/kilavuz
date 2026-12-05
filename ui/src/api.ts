@@ -47,8 +47,11 @@ export interface HarnessStatus { installed: boolean; program: string | null; ver
 export interface HotkeyStatus { active: boolean; backend: string; accel: string; error: string | null }
 export interface ModelChoice { id: string; label: string }
 export interface HistoryEntry { id: number; at: number; game: string; question: string; answer: string; model: string }
-export interface UsageWindow { kind: string; used: number; resets_at: number; limited: boolean }
+export interface UsageWindow { kind: string; used: number; resets_at: number; limited: boolean; group?: string | null }
 export interface Usage { harness: string; windows: UsageWindow[]; read_at: number }
+export interface TokenCount { input: number; output: number }
+export interface TokenRow { harness: string; model: string; today: TokenCount; week: TokenCount }
+export interface UsageReport { usage: Record<string, Usage>; tokens: TokenRow[] }
 export type Readiness =
   | { kind: "ready" }
   | { kind: "models_missing"; detail: string[] }
@@ -61,7 +64,8 @@ export interface StatusDto {
   hotkey: HotkeyStatus;
   ui_lang: Lang;
   models: ModelChoice[];
-  usage: Usage | null;
+  /** The last limit reading of each provider, keyed by harness id. */
+  usages: Record<string, Usage>;
   antigravity_installed: boolean;
   claude_models: ModelChoice[];
   antigravity_models: ModelChoice[];
@@ -105,6 +109,7 @@ export interface ProviderDto {
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
 export const getStatus = () => invoke<StatusDto>("get_status");
+export const usageReport = () => invoke<UsageReport>("usage_report");
 export const listMics = () => invoke<string[]>("list_mics");
 export const listVoices = (lang: Lang) => invoke<string[]>("list_voices", { lang });
 export const talk = (pressed: boolean) => invoke<void>("talk", { pressed });

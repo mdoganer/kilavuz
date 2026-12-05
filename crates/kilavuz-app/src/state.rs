@@ -6,12 +6,13 @@ use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
 use kilavuz_core::capture::ScreenCapturer;
 use kilavuz_core::error::UserError;
 use kilavuz_core::harness::providers::{self, prompt_context};
-use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
+use kilavuz_core::harness::{Harness, HarnessStatus, TokenCount, Usage};
+use std::collections::BTreeMap;
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, State, TalkMode};
 use kilavuz_core::paths;
-use kilavuz_core::settings::{Settings, TalkModePref};
+use kilavuz_core::settings::{HarnessKind, Settings, TalkModePref};
 use kilavuz_core::stt::Transcriber;
 use kilavuz_core::tts::Speaker;
 use std::path::{Path, PathBuf};
@@ -134,8 +135,8 @@ pub struct AppState {
     pub hotkey: HotkeyStatus,
     /// Cached: asking the harness runs its CLI, which can take seconds. None until checked.
     pub harness_status: Option<HarnessStatus>,
-    /// The last subscription usage reading; kept on disk so a restart still shows it.
-    pub usage: Option<Usage>,
+    /// The last limit reading of each provider (keyed by harness id); kept on disk so a restart still shows it.
+    pub usage: BTreeMap<String, Usage>,
     /// None in tests: nothing is written to disk.
     usage_path: Option<PathBuf>,
     /// Local question history; None if the file could not be opened (or in tests).
@@ -158,7 +159,7 @@ impl AppState {
             pending_rebuild: false,
             hotkey,
             harness_status: None,
-            usage: None,
+            usage: BTreeMap::new(),
             usage_path: None,
             history: None,
             make,
@@ -197,7 +198,13 @@ impl AppState {
     pub fn on_event(&mut self, e: &Event) {
         match e {
             Event::Usage(u) => self.record_usage(u.clone()),
-            Event::Answer { question, answer } => self.record_answer(question, answer),
+            Event::Tokens(t) => self.record_tokens(*t),
+            Event::Answer { question, answer } => {
+                self.record_answer(question, answer);
+                if self.settings.harness == HarnessKind::Antigravity {
+                    self.read_antigravity_usage();
+                }
+            }
             Event::Error(UserError::NotSignedIn) => self.forget_connected(),
             _ => {}
         }
@@ -227,10 +234,30 @@ impl AppState {
 
     /// Keeps the newest reading and saves it (best effort: a failed write only loses the cache).
     pub fn record_usage(&mut self, usage: Usage) {
+        self.usage.insert(usage.harness.clone(), usage);
         if let Some(path) = &self.usage_path {
-            save_usage(path, &usage);
+            save_usage(path, &self.usage);
         }
-        self.usage = Some(usage);
+    }
+
+    /// Logs the tokens of an answer for the usage report (numbers only, kept even without history).
+    fn record_tokens(&self, t: TokenCount) {
+        let Some(h) = &self.history else { return };
+        let harness = serde_json::to_value(self.settings.harness).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        if let Err(e) = h.add_tokens(crate::history::now(), &harness, self.settings.active_model(), t.input, t.output) {
+            eprintln!("kilavuz: could not log tokens: {e}");
+        }
+    }
+
+    /// Antigravity's limits, read after each answer it gave (never on a timer). The reading comes
+    /// back through the event channel, so it is stored and shown like Claude's.
+    fn read_antigravity_usage(&self) {
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            if let Some(u) = kilavuz_core::harness::antigravity::read_usage(None) {
+                let _ = events.send(Event::Usage(u));
+            }
+        });
     }
 
     pub fn set_ui_emitter(&mut self, ui: UiEmitter) {
@@ -341,11 +368,16 @@ impl AppState {
 }
 
 
-fn load_usage(path: &Path) -> Option<Usage> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+/// The saved readings; a file from before per-provider readings (one `Usage`) still loads.
+fn load_usage(path: &Path) -> BTreeMap<String, Usage> {
+    let Ok(text) = std::fs::read_to_string(path) else { return BTreeMap::new() };
+    if let Ok(map) = serde_json::from_str::<BTreeMap<String, Usage>>(&text) {
+        return map;
+    }
+    serde_json::from_str::<Usage>(&text).map(|u| [(u.harness.clone(), u)].into()).unwrap_or_default()
 }
 
-fn save_usage(path: &Path, usage: &Usage) {
+fn save_usage(path: &Path, usage: &BTreeMap<String, Usage>) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -379,16 +411,41 @@ mod tests {
     }
 
     #[test]
-    fn usage_cache_round_trips() {
+    fn usage_map_round_trips() {
         use kilavuz_core::harness::UsageWindow;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/usage.json");
-        assert_eq!(load_usage(&path), None);
+        assert!(load_usage(&path).is_empty());
         let u = Usage { harness: "claude_code".into(), windows: vec![UsageWindow { group: None, kind: "five_hour".into(), used: 0.4, resets_at: 7, limited: false }], read_at: 3 };
-        save_usage(&path, &u);
-        assert_eq!(load_usage(&path), Some(u));
+        let a = Usage { harness: "antigravity".into(), windows: vec![UsageWindow { group: Some("Gemini Models".into()), kind: "seven_day".into(), used: 0.1, resets_at: 9, limited: false }], read_at: 4 };
+        let map: BTreeMap<String, Usage> = [(u.harness.clone(), u.clone()), (a.harness.clone(), a.clone())].into();
+        save_usage(&path, &map);
+        assert_eq!(load_usage(&path), map);
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(load_usage(&path), None);
+        assert!(load_usage(&path).is_empty());
+    }
+
+    #[test]
+    fn old_usage_file_loads() {
+        // Before readings were kept per provider, the file held one Claude reading.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.json");
+        std::fs::write(&path, r#"{"harness":"claude_code","windows":[{"kind":"five_hour","used":0.4,"resets_at":7,"limited":false}],"read_at":3}"#).unwrap();
+        let m = load_usage(&path);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m["claude_code"].read_at, 3);
+    }
+
+    #[test]
+    fn tokens_recorded_without_history() {
+        use kilavuz_core::harness::TokenCount;
+        let (mut st, _rx) = AppState::with_parts(Settings { keep_history: false, ..Settings::default() }, Box::new(|_| Err("no parts".into())));
+        st.history = Some(crate::history::History::in_memory());
+        st.on_event(&Event::Tokens(TokenCount { input: 100, output: 7 }));
+        let rows = st.history.as_ref().unwrap().token_report(crate::history::now()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].harness.as_str(), rows[0].model.as_str()), ("claude_code", Settings::default().claude_model.as_str()));
+        assert_eq!(rows[0].today, TokenCount { input: 100, output: 7 });
     }
 
     #[test]

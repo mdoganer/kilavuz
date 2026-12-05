@@ -84,7 +84,7 @@ function useNow(): number {
 }
 
 function claudeWindows(status: api.StatusDto) {
-  const usage = status.usage?.harness === "claude_code" ? status.usage : null;
+  const usage = status.usages.claude_code ?? null;
   return { usage, windows: usage ? sorted(usage.windows) : [] };
 }
 
