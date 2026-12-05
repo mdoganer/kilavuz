@@ -1,6 +1,6 @@
 // Every setting, declared once: its section, its strings (settings.row.<id>.title/.desc) and its control.
 import { useEffect, useState, type ReactNode } from "react";
-import { BotIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, GaugeIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, type LucideIcon } from "lucide-react";
 import * as api from "@/api";
 import { t } from "@/i18n";
 import { accelFrom } from "@/hotkey";
@@ -10,11 +10,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { ProviderCard, type ProvidersState } from "@/ProviderCard";
 
-export type SectionId = "general" | "ai" | "voice" | "keyboard" | "advanced";
+export type SectionId = "general" | "ai" | "usage" | "voice" | "keyboard" | "advanced";
 
 export const SECTIONS: { id: SectionId; icon: LucideIcon }[] = [
   { id: "general", icon: SettingsIcon },
   { id: "ai", icon: BotIcon },
+  { id: "usage", icon: GaugeIcon },
   { id: "voice", icon: MicIcon },
   { id: "keyboard", icon: KeyboardIcon },
   { id: "advanced", icon: WrenchIcon },

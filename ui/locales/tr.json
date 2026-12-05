@@ -170,5 +170,13 @@
   "providers.copy_hint": "Bunu bir terminalde çalıştır:",
   "providers.copied": "Kopyalandı",
   "providers.not_connected": "bağlı değil",
-  "ai.sign_in": "Giriş yap"
+  "ai.sign_in": "Giriş yap",
+  "settings.section.usage": "Kullanım",
+  "subs.no_limits": "OpenCode limit bilgisi vermiyor.",
+  "usage.today": "Bugün",
+  "usage.week": "Son 7 gün",
+  "usage.tokens": "{input} giriş · {output} çıkış",
+  "usage.by_model": "Modele göre, son 7 gün",
+  "usage.none": "Henüz soru yok.",
+  "usage.no_limits_yet": "Henüz limit bilgisi yok: bir sonraki sorundan sonra görünür."
 }

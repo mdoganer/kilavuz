@@ -2,17 +2,11 @@
 // usage ring inside the prompt box (limit windows and reset times on click).
 import { useEffect, useState } from "react";
 import { AsteriskIcon, CheckIcon, ChevronDownIcon, SparklesIcon, TerminalIcon } from "lucide-react";
-import type * as api from "@/api";
+import * as api from "@/api";
+import { ringWindows } from "@/usage";
 import { getLang, t } from "@/i18n";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-
-const WINDOW_ORDER = ["five_hour", "seven_day"];
-
-function sorted(windows: api.UsageWindow[]): api.UsageWindow[] {
-  const rank = (k: string) => (WINDOW_ORDER.includes(k) ? WINDOW_ORDER.indexOf(k) : 99);
-  return [...windows].sort((a, b) => rank(a.kind) - rank(b.kind));
-}
 
 /** A small donut: share used, ember arc on a faint track; red and full when limited. */
 function Ring({ used, limited, size = 18 }: { used: number; limited?: boolean; size?: number }) {
@@ -55,7 +49,7 @@ function agoText(unix: number, now: number): string {
   return Math.abs(mins) < 60 ? rtf.format(mins, "minute") : rtf.format(Math.round(mins / 60), "hour");
 }
 
-function WindowRow({ w }: { w: api.UsageWindow }) {
+export function WindowRow({ w }: { w: api.UsageWindow }) {
   const pct = Math.round(w.used * 100);
   return (
     <div className="flex flex-col gap-1">
@@ -83,18 +77,32 @@ function useNow(): number {
   return now;
 }
 
-function claudeWindows(status: api.StatusDto) {
-  const usage = status.usages.claude_code ?? null;
-  return { usage, windows: usage ? sorted(usage.windows) : [] };
+/** Token count, short: 1.2k, 11k. */
+export function formatTokens(n: number): string {
+  return new Intl.NumberFormat(getLang(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 
-/** The ring in the prompt box: 5-hour limit used; click for every window. */
-export function UsageRing({ status }: { status: api.StatusDto }) {
+/** The ring in the prompt box: the provider in use, its 5-hour limit used; click for every window.
+ *  OpenCode reports no limits: its ring stays empty and the popup shows today's tokens. */
+export function UsageRing({ settings, status }: { settings: api.Settings; status: api.StatusDto }) {
   const now = useNow();
-  const { usage, windows } = claudeWindows(status);
+  const harness = settings.harness;
+  const usage = status.usages[harness] ?? null;
+  const windows = ringWindows(harness, settings, status.usages);
   const primary = windows[0];
+  const [today, setToday] = useState<api.TokenCount | null>(null);
+  const name = api.harnessName(harness);
+  const group = windows.find((w) => w.group)?.group;
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (!open || harness !== "opencode") return;
+        void api.usageReport().then((r) => {
+          const rows = r.tokens.filter((x) => x.harness === "opencode");
+          setToday(rows.reduce((a, x) => ({ input: a.input + x.today.input, output: a.output + x.today.output }), { input: 0, output: 0 }));
+        });
+      }}
+    >
       <PopoverTrigger
         aria-label={t("subs.usage")}
         title={primary ? `${t(`subs.${primary.kind}`)}: ${Math.round(primary.used * 100)}%` : t("subs.usage")}
@@ -103,9 +111,21 @@ export function UsageRing({ status }: { status: api.StatusDto }) {
         <Ring used={primary?.used ?? 0} limited={primary?.limited} size={20} />
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-64 gap-3 p-4">
-        <div className="text-sm font-medium">Claude · {t("subs.usage")}</div>
-        {windows.length ? windows.map((w) => <WindowRow key={w.kind} w={w} />) : <p className="text-xs text-muted-foreground">{t("subs.no_reading")}</p>}
-        {usage && <span className="text-[0.7rem] text-muted-foreground">{t("subs.updated", { ago: agoText(usage.read_at, now) })}</span>}
+        <div className="flex flex-col">
+          <span className="text-sm font-medium">{name} · {t("subs.usage")}</span>
+          {group && <span className="text-xs text-muted-foreground">{group}</span>}
+        </div>
+        {harness === "opencode" ? (
+          <>
+            <p className="text-xs text-muted-foreground">{t("subs.no_limits")}</p>
+            {today && <p className="text-xs">{t("usage.today")}: {t("usage.tokens", { input: formatTokens(today.input), output: formatTokens(today.output) })}</p>}
+          </>
+        ) : windows.length ? (
+          windows.map((w) => <WindowRow key={`${w.group}-${w.kind}`} w={w} />)
+        ) : (
+          <p className="text-xs text-muted-foreground">{t("subs.no_reading")}</p>
+        )}
+        {usage && harness !== "opencode" && <span className="text-[0.7rem] text-muted-foreground">{t("subs.updated", { ago: agoText(usage.read_at, now) })}</span>}
       </PopoverContent>
     </Popover>
   );
