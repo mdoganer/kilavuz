@@ -35,7 +35,7 @@ what Kılavuz's questions cost.
 ### App
 - Usage readings are kept per harness (`claude_code`, `antigravity`), cached on disk as today
   (`usage.json` becomes a map), and sent with the existing `usage` event.
-- Antigravity limits are read: at start, after each answered question while Antigravity is active,
+- Antigravity limits are read only after each answered question while Antigravity is active (the owner: no timed or background reads). At start, on focus and in settings the last saved reading is shown.
   when settings' Usage section opens, and on window focus, at most once a minute.
 - Token counts go to a `tokens` table in the existing local database (`at, harness, model, input,
   output`), recorded for every answered question regardless of "Save history" (numbers only, no text).
@@ -60,4 +60,3 @@ what Kılavuz's questions cost.
 ## Calls made here (check these)
 - Token counts are kept even when "Save history" is off: they hold no text.
 - Thinking/reasoning tokens are counted as output; cache reads as input.
-- Antigravity's limits are refreshed at most once a minute (each read runs `agy usage`).

@@ -4,7 +4,7 @@
 
 **Goal:** A usage ring for every provider and a Usage section in settings: limits from each tool, tokens counted by Kılavuz.
 
-**Architecture:** Each harness reports the tokens of its last answer (`take_tokens`); the question loop emits them as `Event::Tokens`, and the app writes them to a `tokens` table. Antigravity limits come from `agy usage --json`, parsed into the existing `Usage`/`UsageWindow` (plus a `group`). The app keeps one usage reading per harness and serves a `usage_report` command; the UI ring and the settings section read from those.
+**Architecture:** Each harness reports the tokens of its last answer (`take_tokens`); the question loop emits them as `Event::Tokens`, and the app writes them to a `tokens` table. Antigravity limits come from `agy usage --json` after each answered question, parsed into the existing `Usage`/`UsageWindow` (plus a `group`). The app keeps one usage reading per harness and serves a `usage_report` command; the UI ring and the settings section read from those.
 
 **Tech Stack:** Rust (kilavuz-core, Tauri app, rusqlite), React + TypeScript, vitest.
 
@@ -16,7 +16,7 @@
 - `TokenCount { input: u64, output: u64 }`: output includes thinking/reasoning tokens; cache reads count as input.
 - Claude tokens: `result.usage` (`input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` → input; `output_tokens` → output). Antigravity: `result.usage` (`input_tokens` + `cache_read_tokens` → input; `output_tokens` + `thinking_tokens` → output). OpenCode: sum of `step_finish.part.tokens` (`input` + `cache.read` → input; `output` + `reasoning` → output).
 - Antigravity limits: `agy usage --json` → `command.data.groups[].buckets[]`; `window` `weekly` → kind `seven_day`, otherwise `five_hour`; `used = 1 - remaining_fraction`; `limited = remaining_fraction <= 0`; a `reset_time` at the Unix epoch → `resets_at = 0` ("no reading"). `group = Some(group.name)`.
-- Antigravity limits are read at most once a minute: at app start, after each answered question while Antigravity is active, when Settings → Usage opens, and on window focus.
+- Antigravity limits are read only after each answered question while Antigravity is active; never on a timer, at start, on focus or when settings open (those show the last saved reading).
 - Token rows are recorded for every answered question regardless of "Save history" (numbers only).
 - Ring: Claude → 5-hour window; Antigravity → 5-hour window of the selected model's group (`gemini-*` → "Gemini Models", otherwise the group whose name starts with "Claude"); OpenCode → empty ring, popup "OpenCode doesn't report limits" + tokens today; command → no ring.
 - Settings → Usage section after AI: one card per provider: limit bars with reset times, tokens today / last 7 days, per-model list for 7 days; "No questions yet." when empty. Strings in both locales.
@@ -67,11 +67,11 @@
   - `AppState.usage: BTreeMap<String, Usage>` (keyed by `Usage.harness`); `usage.json` holds that map; a file holding a single `Usage` still loads (into the map under its own `harness`).
   - `History::add_tokens(at, harness, model, input, output)` and `History::token_report(now) -> Vec<TokenRow>` where `TokenRow { harness, model, today: TokenCount, week: TokenCount }` (today = since local midnight; week = last 7×24 h). Table `tokens(at INTEGER, harness TEXT, model TEXT, input INTEGER, output INTEGER)`. The `History` is opened even when "Save history" is off; only entries respect that setting.
   - On `Event::Tokens(t)`: `add_tokens(now, settings.harness id, settings.active_model(), t.input, t.output)`.
-  - `refresh_antigravity_usage(app)`: throttled to once per 60 s; runs `read_usage` on a thread; stores + emits the existing `usage` event. Called at startup, after an answer when `harness == antigravity`, from `usage_report`, and on main-window focus.
-  - Command `usage_report() -> UsageReport { usage: BTreeMap<String, Usage>, tokens: Vec<TokenRow> }` (async).
+  - `refresh_antigravity_usage(app)`: runs `read_usage` on a thread; stores + emits the existing `usage` event. Called only after an answered question when `harness == antigravity`.
+  - Command `usage_report() -> UsageReport { usage: BTreeMap<String, Usage>, tokens: Vec<TokenRow> }` (async; reads saved data only, runs no tool).
   - `StatusDto.usage` becomes `usages: BTreeMap<String, Usage>`; TS types updated.
 
-- [ ] **Step 1: Failing tests:** `old_usage_file_loads`, `usage_map_round_trips`, `tokens_recorded_without_history` (keep_history false → a `Tokens` event still adds a row), `token_report_splits_today_and_week` (rows at now, now−2 days, now−8 days → today has 1, week has 2, the 8-day row is excluded), `throttle_allows_once_a_minute` (a pure `Throttle::ready(now)`).
+- [ ] **Step 1: Failing tests:** `old_usage_file_loads`, `usage_map_round_trips`, `tokens_recorded_without_history` (keep_history false → a `Tokens` event still adds a row), `token_report_splits_today_and_week` (rows at now, now−2 days, now−8 days → today has 1, week has 2, the 8-day row is excluded).
 - [ ] **Step 2: Run** `cargo test -p kilavuz-app`. Expected: FAIL.
 - [ ] **Step 3: Implement**, register `usage_report`, call the refresh where listed.
 - [ ] **Step 4: Run** `cargo test --workspace`, clippy, `cd ui && npm run build`. Expected: PASS, clean.
