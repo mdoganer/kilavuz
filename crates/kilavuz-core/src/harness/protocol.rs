@@ -27,10 +27,21 @@ pub fn parse_line(line: &str) -> Option<Event> {
         "result" => Some(Event::Result {
             text: v.get("result").and_then(|r| r.as_str()).unwrap_or("").trim().to_string(),
             is_error: v.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false),
+            tokens: tokens(&v),
         }),
         "rate_limit_event" => Some(rate_limit(&v).map(Event::RateLimit).unwrap_or(Event::Other)),
         _ => Some(Event::Other),
     }
+}
+
+/// `usage`: input (plus cache reads and writes) and output tokens.
+fn tokens(v: &serde_json::Value) -> Option<super::TokenCount> {
+    let u = v.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    Some(super::TokenCount {
+        input: n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"),
+        output: n("output_tokens"),
+    })
 }
 
 /// `rate_limit_info.unifiedWindows`: `{"five_hour": {"utilization", "resetsAt", "status"}, ...}`.
@@ -53,6 +64,7 @@ fn rate_limit(v: &serde_json::Value) -> Option<Vec<UsageWindow>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::TokenCount;
 
     #[test]
     fn rate_limit_event_gives_usage_windows() {
@@ -96,9 +108,15 @@ mod tests {
     fn parse_result_and_error() {
         assert_eq!(
             parse_line(r#"{"type":"result","result":"452 gold","is_error":false}"#),
-            Some(Event::Result { text: "452 gold".into(), is_error: false })
+            Some(Event::Result { text: "452 gold".into(), is_error: false, tokens: None })
         );
         assert_eq!(parse_line(r#"{"type":"system","subtype":"init"}"#), Some(Event::Other));
         assert_eq!(parse_line("not json"), None);
     }
+    #[test]
+    fn parse_result_reads_tokens() {
+        let line = r#"{"type":"result","result":"ok","is_error":false,"usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":1,"output_tokens":7}}"#;
+        assert_eq!(parse_line(line), Some(Event::Result { text: "ok".into(), is_error: false, tokens: Some(TokenCount { input: 16, output: 7 }) }));
+    }
+
 }

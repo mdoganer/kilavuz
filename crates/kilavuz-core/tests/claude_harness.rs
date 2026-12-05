@@ -106,3 +106,11 @@ fn usage_comes_from_rate_limit_events() {
     assert!((five.used - 0.2).abs() < 1e-6, "latest reading wins: {}", five.used);
     assert!(u.windows.iter().any(|w| w.kind == "seven_day"));
 }
+
+#[test]
+fn reports_tokens_once() {
+    let mut h = fake(4, 10);
+    h.ask(b"jpg", "hi").unwrap();
+    assert_eq!(h.take_tokens(), Some(kilavuz_core::harness::TokenCount { input: 12, output: 3 }));
+    assert_eq!(h.take_tokens(), None);
+}

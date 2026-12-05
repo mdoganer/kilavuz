@@ -65,6 +65,13 @@ pub fn plain(text: &str) -> String {
     out.replace(['*', '`'], "").replace("__", "").trim().to_string()
 }
 
+/// `usage` of a result: input (plus cache reads) and output (plus thinking) tokens.
+fn tokens(r: &serde_json::Value) -> Option<super::TokenCount> {
+    let u = r.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+    Some(super::TokenCount { input: n("input_tokens") + n("cache_read_tokens"), output: n("output_tokens") + n("thinking_tokens") })
+}
+
 /// `{"event":"result","result":{"status":"SUCCESS","response":…,"error":…}}` ends a turn.
 pub fn parse_line(line: &str) -> Option<Event> {
     let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
@@ -75,10 +82,10 @@ pub fn parse_line(line: &str) -> Option<Event> {
     let ok = r.get("status").and_then(|s| s.as_str()) == Some("SUCCESS");
     let field = |k: &str| r.get(k).and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
     Some(if ok {
-        Event::Result { text: plain(&field("response")), is_error: false }
+        Event::Result { text: plain(&field("response")), is_error: false, tokens: tokens(r) }
     } else {
         let err = field("error");
-        Event::Result { text: if err.is_empty() { "Antigravity CLI error".into() } else { err }, is_error: true }
+        Event::Result { text: if err.is_empty() { "Antigravity CLI error".into() } else { err }, is_error: true, tokens: tokens(r) }
     })
 }
 
@@ -186,9 +193,9 @@ mod tests {
     fn parses_success_error_and_other_lines() {
         // Real lines from agy 1.5.20 (ids trimmed).
         let ok = r#"{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"[shot.jpg](file:///tmp/shot.jpg) shows *Stray*.\n","duration_seconds":3.0,"num_turns":1}}"#;
-        assert_eq!(parse_line(ok), Some(Event::Result { text: "shot.jpg shows Stray.".into(), is_error: false }));
+        assert_eq!(parse_line(ok), Some(Event::Result { text: "shot.jpg shows Stray.".into(), is_error: false, tokens: None }));
         let err = r#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out","finished_reason":"error"}}"#;
-        assert_eq!(parse_line(err), Some(Event::Result { text: "authentication failed or timed out".into(), is_error: true }));
+        assert_eq!(parse_line(err), Some(Event::Result { text: "authentication failed or timed out".into(), is_error: true, tokens: None }));
         assert_eq!(parse_line(r#"{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"PONG"}}"#), Some(Event::Other));
         assert_eq!(parse_line("not json"), None);
     }
@@ -232,4 +239,12 @@ mod tests {
     fn model_choices_include_the_default() {
         assert!(model_choices().iter().any(|m| m.id == DEFAULT_MODEL));
     }
+    #[test]
+    fn parses_tokens() {
+        // A real agy 1.5.22 result line (ids trimmed).
+        let line = r#"{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"PONG\n","duration_seconds":3.0,"num_turns":1,"usage":{"input_tokens":10984,"output_tokens":27,"thinking_tokens":24,"cache_read_tokens":0,"total_tokens":11011}}}"#;
+        let Some(Event::Result { tokens, .. }) = parse_line(line) else { panic!("no result") };
+        assert_eq!(tokens, Some(crate::harness::TokenCount { input: 10984, output: 51 }));
+    }
+
 }

@@ -68,6 +68,8 @@ pub struct RunOutput {
     /// The text parts, in order.
     pub text: String,
     pub error: Option<String>,
+    /// Summed over the run's steps; None if no step reported tokens.
+    pub tokens: Option<super::TokenCount>,
 }
 
 /// NDJSON events: `text` parts carry the answer, `error` ends the run, every event names the session.
@@ -80,6 +82,14 @@ pub fn parse_output(stdout: &str) -> RunOutput {
             out.session = Some(s.to_string());
         }
         match v.get("type").and_then(|t| t.as_str()) {
+            Some("step_finish") => {
+                if let Some(t) = v.pointer("/part/tokens") {
+                    let n = |k: &str| t.pointer(k).and_then(|x| x.as_u64()).unwrap_or(0);
+                    let sum = out.tokens.get_or_insert(super::TokenCount { input: 0, output: 0 });
+                    sum.input += n("/input") + n("/cache/read");
+                    sum.output += n("/output") + n("/reasoning");
+                }
+            }
             Some("text") => {
                 if let Some(t) = v.pointer("/part/text").and_then(|t| t.as_str()) {
                     if !t.trim().is_empty() {
@@ -122,12 +132,14 @@ pub struct OpenCode {
     /// The OpenCode session follow-ups go to, and how many turns it has had.
     session: Option<String>,
     turns: u32,
+    /// Tokens of the last answer, until taken.
+    tokens: Option<super::TokenCount>,
 }
 
 impl OpenCode {
     /// `program: None` looks for `opencode` on PATH and in the usual install folders.
     pub fn new(program: Option<PathBuf>, model: String, history_turns: u32, timeout: Duration, ctx: PromptContext) -> OpenCode {
-        OpenCode { program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0 }
+        OpenCode { program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, tokens: None }
     }
 
     /// Extra environment for the child process (used by tests).
@@ -158,6 +170,7 @@ impl OpenCode {
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let out = run_capture(cmd, self.timeout)?;
         let parsed = parse_output(&out.stdout);
+        self.tokens = parsed.tokens;
         if let Some(err) = parsed.error {
             self.session = None; // a broken session (e.g. a model that vanished) is not reused
             return Err(classify_error(&err));
@@ -216,6 +229,10 @@ impl Harness for OpenCode {
         result
     }
 
+    fn take_tokens(&mut self) -> Option<super::TokenCount> {
+        self.tokens.take()
+    }
+
     fn reset(&mut self) {
         self.session = None;
     }
@@ -252,7 +269,7 @@ mod tests {
         let ok = r#"{"type":"step_start","sessionID":"ses_a","part":{"type":"step-start"}}
 {"type":"text","sessionID":"ses_a","part":{"type":"text","text":"It shows Stray."}}
 {"type":"step_finish","sessionID":"ses_a","part":{"type":"step-finish","reason":"stop"}}"#;
-        assert_eq!(parse_output(ok), RunOutput { session: Some("ses_a".into()), text: "It shows Stray.".into(), error: None });
+        assert_eq!(parse_output(ok), RunOutput { session: Some("ses_a".into()), text: "It shows Stray.".into(), error: None, tokens: None });
         let err = r#"{"type":"error","sessionID":"ses_b","error":{"type":"provider.no-route","message":"Model unavailable: opencode/nope"}}"#;
         assert_eq!(parse_output(err).error.as_deref(), Some("Model unavailable: opencode/nope"));
     }
@@ -343,4 +360,13 @@ printf '{"type":"text","sessionID":"%s","part":{"type":"text","text":"in %s"}}\n
         assert_eq!(h.ask(b"jpeg", "q"), Err(HarnessError::Failed("Model unavailable: m".into())));
         assert!(h.session.is_none());
     }
+    #[test]
+    fn parses_tokens() {
+        let out = r#"{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","tokens":{"input":100,"output":10,"reasoning":5,"cache":{"read":20,"write":0}}}}
+{"type":"text","sessionID":"s","part":{"type":"text","text":"Red"}}
+{"type":"step_finish","sessionID":"s","part":{"type":"step-finish","tokens":{"input":50,"output":3,"reasoning":0,"cache":{"read":0,"write":0}}}}"#;
+        assert_eq!(parse_output(out).tokens, Some(crate::harness::TokenCount { input: 170, output: 18 }));
+        assert_eq!(parse_output(r#"{"type":"text","sessionID":"s","part":{"type":"text","text":"x"}}"#).tokens, None);
+    }
+
 }
