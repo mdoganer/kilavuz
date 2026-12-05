@@ -47,7 +47,8 @@ pub trait Dialect: Send + 'static {
 }
 
 struct Session {
-    child: Child,
+    /// Shared with the stdout reader, which reaps the process if it ends on its own.
+    child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>, // taken by the writer thread while a question is being sent
     lines: Receiver<Option<String>>, // None = stdout closed
     stderr: Arc<Mutex<String>>,
@@ -55,27 +56,43 @@ struct Session {
 
 impl Session {
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(lock_child(&self.child).try_wait(), Ok(None))
     }
 
     fn stderr_tail(&self) -> String {
         self.stderr.lock().map(|s| s.trim().to_string()).unwrap_or_default()
     }
 
-    fn kill(mut self) {
-        kill_tree(&mut self.child);
+    fn kill(self) {
+        kill_tree(&mut lock_child(&self.child));
     }
 
-    fn close(mut self) {
+    fn close(self) {
         drop(self.stdin);
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
-            if !matches!(self.child.try_wait(), Ok(None)) {
+            if !matches!(lock_child(&self.child).try_wait(), Ok(None)) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        kill_tree(&mut self.child);
+        kill_tree(&mut lock_child(&self.child));
+    }
+}
+
+fn lock_child(m: &Mutex<Child>) -> std::sync::MutexGuard<'_, Child> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// After stdout closes the process has usually exited: reap it within a moment, so a session that
+/// ends on its own (e.g. a signed-out agy) does not linger as a zombie until the next question.
+fn reap_soon(child: &Mutex<Child>) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if !matches!(lock_child(child).try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -163,7 +180,9 @@ impl<D: Dialect> StreamHarness<D> {
         let stdout = child.stdout.take().ok_or_else(|| HarnessError::Failed("no stdout".into()))?;
         let mut stderr_pipe = child.stderr.take().ok_or_else(|| HarnessError::Failed("no stderr".into()))?;
 
+        let child = Arc::new(Mutex::new(child));
         let (tx, lines) = mpsc::channel();
+        let watched = child.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 match line {
@@ -176,6 +195,7 @@ impl<D: Dialect> StreamHarness<D> {
                 }
             }
             let _ = tx.send(None);
+            reap_soon(&watched);
         });
         let stderr = Arc::new(Mutex::new(String::new()));
         let keep = stderr.clone();
