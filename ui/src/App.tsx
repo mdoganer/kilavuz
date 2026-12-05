@@ -11,7 +11,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { GameField } from "@/GameField";
 import { HistoryDrawer } from "@/HistoryDrawer";
 import { ConnectScreen } from "@/ConnectScreen";
-import { SettingsDrawer } from "@/SettingsDrawer";
+import { SettingsPage } from "@/settings/SettingsPage";
 import { ModelPicker, UsageRing, type Provider } from "@/Subscriptions";
 import { SpectrumButton, levelToAmp } from "@/SpectrumButton";
 import { cn } from "@/lib/utils";
@@ -166,6 +166,26 @@ export function App() {
     setQuestion("");
   };
 
+  if (settingsOpen)
+    return (
+      <div className="ambient flex h-dvh flex-col text-foreground" data-state={state}>
+        <SettingsPage
+          settings={settings}
+          status={status}
+          onBack={() => {
+            setSettingsOpen(false);
+            setFocusProvider(null);
+          }}
+          onSaved={refresh}
+          onStatus={refreshStatus}
+          focusSection={focusProvider ? "ai" : undefined}
+          focusProvider={focusProvider}
+        />
+        <HistoryDrawer open={historyOpen} onOpenChange={setHistoryOpen} keepHistory={settings.keep_history} version={historyVersion} />
+        <Toaster position="top-center" theme="dark" />
+      </div>
+    );
+
   return (
     <div className="ambient flex h-dvh flex-col text-foreground" data-state={state}>
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
@@ -180,7 +200,7 @@ export function App() {
         </Button>
       </header>
 
-      <main className="flex min-h-0 flex-1 flex-col px-4">
+      <main className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col px-4">
         {needsModels ? (
           <div className="m-auto flex w-full max-w-xs flex-col items-center gap-3 text-center">
             <p className="text-sm text-muted-foreground">
@@ -241,7 +261,7 @@ export function App() {
         )}
       </main>
 
-      <footer className="px-3 pb-3">
+      <footer className="mx-auto w-full max-w-[54rem] px-3 pb-3">
         <div className="flex items-center gap-2 rounded-2xl border bg-card/70 p-1.5 pl-3 backdrop-blur-md focus-within:ring-3 focus-within:ring-ring/30">
           <input
             value={question}
@@ -264,18 +284,6 @@ export function App() {
       </footer>
 
       <HistoryDrawer open={historyOpen} onOpenChange={setHistoryOpen} keepHistory={settings.keep_history} version={historyVersion} />
-      <SettingsDrawer
-        open={settingsOpen}
-        onOpenChange={(o) => {
-          setSettingsOpen(o);
-          if (!o) setFocusProvider(null);
-        }}
-        focusProvider={focusProvider}
-        onStatus={refreshStatus}
-        settings={settings}
-        status={status}
-        onSaved={refresh}
-      />
       <Toaster position="top-center" theme="dark" />
     </div>
   );
