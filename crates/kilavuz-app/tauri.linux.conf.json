@@ -1,0 +1,9 @@
+{
+  "productName": "Kilavuz",
+  "bundle": {
+    "linux": {
+      "deb": { "desktopTemplate": "linux/kilavuz.desktop" },
+      "rpm": { "desktopTemplate": "linux/kilavuz.desktop" }
+    }
+  }
+}

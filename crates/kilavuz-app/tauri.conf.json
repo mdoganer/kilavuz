@@ -57,6 +57,9 @@
       "icons/128x128.png",
       "icons/icon.png",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Game",
+    "shortDescription": "Voice assistant for games: ask about your screen out loud",
+    "longDescription": "Press a hotkey and ask a question about your game. Kılavuz takes one screenshot, transcribes your question on your computer, asks the AI CLI you connected, and reads the answer aloud in Turkish or English."
   }
 }
