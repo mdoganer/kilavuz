@@ -241,23 +241,40 @@ pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: 
         if !s.adopt(child) {
             return;
         }
-        let url_sent = Arc::new(AtomicBool::new(false));
-        for pipe in pipes.into_iter().flatten() {
-            let (s, url_sent) = (s.clone(), url_sent.clone());
-            std::thread::spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                    if let Some(u) = find_url(&line, "https://") {
-                        if !url_sent.swap(true, Ordering::SeqCst) {
-                            s.send(LoginStep::Url(u));
+        let (url_sent, output) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(String::new())));
+        let readers: Vec<_> = pipes
+            .into_iter()
+            .flatten()
+            .map(|pipe| {
+                let (s, url_sent, output) = (s.clone(), url_sent.clone(), output.clone());
+                std::thread::spawn(move || {
+                    for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                        if let Some(u) = find_url(&line, "https://") {
+                            if !url_sent.swap(true, Ordering::SeqCst) {
+                                s.send(LoginStep::Url(u));
+                            }
                         }
+                        let mut out = lock(&output);
+                        out.push_str(&line);
+                        out.push('\n');
                     }
-                }
-            });
-        }
+                })
+            })
+            .collect();
         let deadline = Instant::now() + give_up;
         loop {
+            // Checked before the status poll, so that poll is the final word once login has exited.
+            let exited = matches!(lock(&s.child).as_mut().map(|c| c.try_wait()), Some(Ok(Some(_))));
             let step = if claude_logged_in(&program) {
                 Some(LoginStep::SignedIn)
+            } else if exited {
+                // Let the readers drain what the process printed (bounded, in case a grandchild holds the pipes).
+                let until = Instant::now() + Duration::from_secs(1);
+                while readers.iter().any(|r| !r.is_finished()) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let t = tail(&lock(&output), 300);
+                Some(LoginStep::Failed(if t.is_empty() { "sign-in failed".into() } else { t }))
             } else if Instant::now() >= deadline {
                 Some(LoginStep::Failed("timed out".into()))
             } else {

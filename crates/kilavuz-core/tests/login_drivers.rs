@@ -13,11 +13,14 @@ d="$FAKE_DIR"
 if [ "$1" = auth ] && [ "$2" = login ]; then
   echo $$ > "$d/login.pid"
   [ "$FAKE_MODE" = url ] && echo "Visit https://claude.ai/oauth/authorize?code=true&x=1 to sign in"
+  [ "$FAKE_MODE" = fail ] && { echo "Error: raw mode is not supported" >&2; exit 1; }
+  [ "$FAKE_MODE" = quick ] && exit 0
   exec sleep 30
 fi
 if [ "$1" = auth ] && [ "$2" = status ]; then
   n=$(cat "$d/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/count"
-  if [ "$FAKE_MODE" != never ] && [ $n -gt 2 ]; then
+  need=2; [ "$FAKE_MODE" = quick ] && need=1
+  if [ "$FAKE_MODE" != never ] && [ "$FAKE_MODE" != fail ] && [ $n -gt $need ]; then
     printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai"\n}\n'
   else
     echo '{"loggedIn": false}'; exit 1
@@ -146,6 +149,28 @@ fn claude_gives_up() {
     let steps = steps_until_done(&rx, None, None);
     assert_eq!(steps.last(), Some(&LoginStep::Failed("timed out".into())));
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn claude_login_exits_early_reports_error() {
+    let (_dir, prog) = fake("fail");
+    let (cb, rx) = collector();
+    let start = Instant::now();
+    let _h = start_claude(&prog, POLL, Duration::from_secs(30), cb);
+    let steps = steps_until_done(&rx, None, None);
+    match steps.last() {
+        Some(LoginStep::Failed(e)) => assert!(e.contains("raw mode is not supported"), "{e}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn claude_login_exits_then_status_signed_in() {
+    let (_dir, prog) = fake("quick");
+    let (cb, rx) = collector();
+    let _h = start_claude(&prog, POLL, Duration::from_secs(30), cb);
+    assert_eq!(steps_until_done(&rx, None, None), [LoginStep::Waiting, LoginStep::SignedIn]);
 }
 
 #[test]
