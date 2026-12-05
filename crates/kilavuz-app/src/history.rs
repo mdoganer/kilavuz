@@ -1,6 +1,7 @@
 //! Question history, kept only on this computer: one SQLite file, text only (no screenshots).
 //! Entries older than `MAX_AGE` or beyond `MAX_ENTRIES` are pruned on each insert.
 
+use kilavuz_core::harness::TokenCount;
 use rusqlite::{params, Connection};
 use std::path::Path;
 
@@ -16,6 +17,15 @@ pub struct Entry {
     pub question: String,
     pub answer: String,
     pub model: String,
+}
+
+/// Token totals of one provider and model.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TokenRow {
+    pub harness: String,
+    pub model: String,
+    pub today: TokenCount,
+    pub week: TokenCount,
 }
 
 pub struct History {
@@ -45,9 +55,51 @@ impl History {
                 answer TEXT NOT NULL,
                 model TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS entries_at ON entries(at);",
+            CREATE INDEX IF NOT EXISTS entries_at ON entries(at);
+            CREATE TABLE IF NOT EXISTS tokens (
+                at INTEGER NOT NULL,
+                harness TEXT NOT NULL,
+                model TEXT NOT NULL,
+                input INTEGER NOT NULL,
+                output INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS tokens_at ON tokens(at);",
         )?;
         Ok(History { db })
+    }
+
+    /// Records the tokens one answer used (numbers only), and drops rows older than 8 days.
+    pub fn add_tokens(&self, at: i64, harness: &str, model: &str, input: u64, output: u64) -> rusqlite::Result<()> {
+        self.db.execute(
+            "INSERT INTO tokens (at, harness, model, input, output) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![at, harness, model, input as i64, output as i64],
+        )?;
+        self.db.execute("DELETE FROM tokens WHERE at < ?1", params![at - 8 * 86_400])?;
+        Ok(())
+    }
+
+    /// Tokens per provider and model: since local midnight, and over the last 7 days.
+    pub fn token_report(&self, now: i64) -> rusqlite::Result<Vec<TokenRow>> {
+        let mut q = self.db.prepare(
+            "SELECT harness, model,
+                    SUM(CASE WHEN at >= m.midnight THEN input ELSE 0 END), SUM(CASE WHEN at >= m.midnight THEN output ELSE 0 END),
+                    SUM(input), SUM(output)
+             FROM tokens,
+                  (SELECT CAST(strftime('%s', datetime(?1, 'unixepoch', 'localtime', 'start of day', 'utc')) AS INTEGER) AS midnight) m
+             WHERE at >= ?1 - 7 * 86400
+             GROUP BY harness, model
+             ORDER BY harness, SUM(input) + SUM(output) DESC",
+        )?;
+        let rows = q.query_map(params![now], |r| {
+            let n = |i: usize| r.get::<_, i64>(i).map(|v| v.max(0) as u64);
+            Ok(TokenRow {
+                harness: r.get(0)?,
+                model: r.get(1)?,
+                today: TokenCount { input: n(2)?, output: n(3)? },
+                week: TokenCount { input: n(4)?, output: n(5)? },
+            })
+        })?;
+        rows.collect()
     }
 
     /// Adds an entry at `at` (unix seconds) and prunes old ones.
@@ -144,4 +196,23 @@ mod tests {
         let l = History::open(&path).unwrap().list().unwrap();
         assert_eq!(l[0].question, "Türkçe soru?");
     }
+
+    #[test]
+    fn token_report_splits_today_and_week() {
+        use kilavuz_core::harness::TokenCount;
+        let h = History::in_memory();
+        let now = now();
+        h.add_tokens(now, "antigravity", "gemini-4-hydrogen-low", 100, 10).unwrap();
+        h.add_tokens(now - 2 * 86_400, "antigravity", "gemini-4-hydrogen-low", 50, 5).unwrap();
+        h.add_tokens(now - 8 * 86_400, "antigravity", "gemini-4-hydrogen-low", 9_999, 9_999).unwrap();
+        h.add_tokens(now, "claude_code", "haiku", 1, 2).unwrap();
+        let rows = h.token_report(now).unwrap();
+        let agy = rows.iter().find(|r| r.harness == "antigravity").unwrap();
+        assert_eq!(agy.today, TokenCount { input: 100, output: 10 });
+        assert_eq!(agy.week, TokenCount { input: 150, output: 15 });
+        assert_eq!(rows.iter().find(|r| r.harness == "claude_code").unwrap().week, TokenCount { input: 1, output: 2 });
+        h.clear().unwrap(); // clearing the question history keeps the token log
+        assert_eq!(h.token_report(now).unwrap().len(), 2);
+    }
+
 }

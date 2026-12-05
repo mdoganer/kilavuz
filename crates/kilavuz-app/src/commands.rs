@@ -11,6 +11,7 @@ use kilavuz_core::orchestrator::{Event, Input, State};
 use kilavuz_core::paths;
 use kilavuz_core::settings::{HarnessKind, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -25,7 +26,8 @@ pub struct StatusDto {
     pub hotkey: HotkeyStatus,
     pub ui_lang: Lang,
     pub models: Vec<ModelChoice>,
-    pub usage: Option<Usage>,
+    /// The last limit reading of each provider, keyed by harness id.
+    pub usages: BTreeMap<String, Usage>,
     /// An `agy` (Antigravity CLI) command is on PATH or in the usual install folders.
     pub antigravity_installed: bool,
     /// Each provider's models, for the picker; `models` is the chosen harness's.
@@ -82,7 +84,7 @@ pub fn get_status(state: St) -> StatusDto {
         hotkey: st.hotkey.clone(),
         ui_lang: st.ui_lang(),
         models,
-        usage: st.usage.clone(),
+        usages: st.usage.clone(),
         antigravity_installed: process::resolve_program("agy", &process::default_extra_dirs()).is_some(),
         claude_models: claude::model_choices(),
         antigravity_models: antigravity::model_choices(),
@@ -253,4 +255,20 @@ pub fn delete_history(state: St, id: i64) -> Result<(), String> {
 pub fn clear_history(state: St) -> Result<(), String> {
     let st = state.lock().unwrap();
     st.history.as_ref().map(|h| h.clear().map_err(|e| e.to_string())).unwrap_or(Ok(()))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UsageReport {
+    /// Limit readings per provider (Claude and Antigravity; OpenCode reports none).
+    pub usage: BTreeMap<String, Usage>,
+    /// Tokens Kılavuz used, per provider and model.
+    pub tokens: Vec<crate::history::TokenRow>,
+}
+
+/// The saved readings and the token log; runs no tool.
+#[tauri::command(async)]
+pub fn usage_report(state: St) -> UsageReport {
+    let st = state.lock().unwrap();
+    let tokens = st.history.as_ref().and_then(|h| h.token_report(crate::history::now()).ok()).unwrap_or_default();
+    UsageReport { usage: st.usage.clone(), tokens }
 }

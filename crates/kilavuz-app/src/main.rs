@@ -19,6 +19,7 @@ fn main() {
             commands::get_settings,
             commands::save_settings,
             commands::get_status,
+            commands::usage_report,
             commands::list_mics,
             commands::talk,
             commands::stop,

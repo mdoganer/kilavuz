@@ -118,7 +118,7 @@ export function App() {
           setStatus((st) => (st ? { ...st, harness: e.status } : st));
           break;
         case "usage":
-          setStatus((st) => (st ? { ...st, usage: e.usage } : st));
+          setStatus((st) => (st ? { ...st, usages: { ...st.usages, [e.usage.harness]: e.usage } } : st));
           break;
       }
     });
