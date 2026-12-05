@@ -3,17 +3,13 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use kilavuz_core::audio::{list_input_devices, CpalRecorder, EndpointConfig, Listener, StopFlag};
 use kilavuz_core::capture::ScreenCapturer;
-use kilavuz_core::harness::claude::ClaudeCode;
-use kilavuz_core::harness::command::CommandHarness;
-use kilavuz_core::harness::antigravity::AntigravityCli;
-use kilavuz_core::harness::opencode::OpenCode;
+use kilavuz_core::harness::providers;
 use kilavuz_core::harness::Harness;
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, TalkMode};
 use kilavuz_core::paths;
-use kilavuz_core::prompt::PromptContext;
-use kilavuz_core::settings::{HarnessKind, Settings};
+use kilavuz_core::settings::{Settings};
 use kilavuz_core::stt::Transcriber;
 use kilavuz_core::tts::{Speaker, Tts};
 use std::io::BufRead;
@@ -62,23 +58,8 @@ fn ui_lang(s: &Settings) -> Lang {
     })
 }
 
-fn prompt_ctx(s: &Settings) -> PromptContext {
-    PromptContext {
-        game: s.game.clone(),
-        notes: s.notes.clone(),
-        base_override: s.prompt_base.clone(),
-        game_override: s.prompt_per_game.get(&s.game).cloned(),
-    }
-}
-
 fn harness(s: &Settings) -> Box<dyn Harness> {
-    let timeout = Duration::from_secs(90);
-    match s.harness {
-        HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, timeout, prompt_ctx(s))),
-        HarnessKind::Antigravity => Box::new(AntigravityCli::new(None, s.antigravity_model.clone(), s.history_turns, timeout, prompt_ctx(s))),
-        HarnessKind::OpenCode => Box::new(OpenCode::new(None, s.opencode_model.clone(), s.history_turns, timeout, prompt_ctx(s))),
-        HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), timeout, prompt_ctx(s))),
-    }
+    providers::build(s, s.harness, Duration::from_secs(90))
 }
 
 fn speaker(s: &Settings) -> Result<Speaker> {

@@ -87,3 +87,4 @@ pub trait Harness: Send {
     }
 }
 pub mod command;
+pub mod providers;
