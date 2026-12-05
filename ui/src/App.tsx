@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Toaster } from "@/components/ui/sonner";
 import { GameField } from "@/GameField";
 import { HistoryDrawer } from "@/HistoryDrawer";
+import { ConnectScreen } from "@/ConnectScreen";
 import { SettingsDrawer } from "@/SettingsDrawer";
 import { ModelPicker, UsageRing, type Provider } from "@/Subscriptions";
 import { SpectrumButton, levelToAmp } from "@/SpectrumButton";
@@ -41,6 +42,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
+  // Decided once, when the settings first load: the Connect screen stays up until dismissed.
+  const [connectOpen, setConnectOpen] = useState<boolean | null>(null);
+  const [focusProvider, setFocusProvider] = useState<api.ProviderId | null>(null);
   const [, setLangTick] = useState(0);
   const holding = useRef(false);
   const level = useRef(0);
@@ -52,6 +56,13 @@ export function App() {
     setSettings(s);
     setStatus(st);
     setState(st.state);
+    setConnectOpen((open) => open ?? (Object.keys(s.connected).length === 0 && s.harness !== "command"));
+  }, []);
+  // Just the status (OpenCode's model list, install state), without touching anything else.
+  const refreshStatus = useCallback(() => void api.getStatus().then(setStatus).catch(() => undefined), []);
+  const openProvider = useCallback((id: api.ProviderId) => {
+    setFocusProvider(id);
+    setSettingsOpen(true);
   }, []);
 
   useEffect(() => {
@@ -110,9 +121,14 @@ export function App() {
 
   // A broken AI tool is worth one toast, not a permanent banner.
   const problem = settings && status ? harnessProblem(status.harness, settings) : null;
+  const signedOutId = settings && status?.harness?.installed && status.harness.signed_in === false && settings.harness !== "command" ? settings.harness : null;
   useEffect(() => {
-    if (problem) toast.error(problem, { id: "harness" });
-  }, [problem]);
+    if (!problem) return;
+    toast.error(problem, {
+      id: "harness",
+      action: signedOutId ? { label: t("ai.sign_in"), onClick: () => openProvider(signedOutId) } : undefined,
+    });
+  }, [problem, signedOutId, openProvider]);
 
   if (!settings || !status) return <div className="h-dvh bg-background" />;
 
@@ -148,7 +164,7 @@ export function App() {
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
         <GameField game={settings.game} onSaved={setSettings} />
         <div className="ml-auto" />
-        <ModelPicker settings={settings} status={status} onModel={(h, id) => void saveModel(h, id)} />
+        <ModelPicker settings={settings} status={status} onModel={(h, id) => void saveModel(h, id)} onNeedConnect={openProvider} />
         <Button variant="ghost" size="icon-sm" aria-label={t("history.title")} onClick={() => setHistoryOpen(true)}>
           <HistoryIcon strokeWidth={1.75} />
         </Button>
@@ -177,6 +193,8 @@ export function App() {
               </Button>
             )}
           </div>
+        ) : connectOpen ? (
+          <ConnectScreen onDone={() => setConnectOpen(false)} onStatus={refreshStatus} />
         ) : (
           <>
             {last && (
@@ -241,7 +259,12 @@ export function App() {
       <HistoryDrawer open={historyOpen} onOpenChange={setHistoryOpen} keepHistory={settings.keep_history} version={historyVersion} />
       <SettingsDrawer
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(o) => {
+          setSettingsOpen(o);
+          if (!o) setFocusProvider(null);
+        }}
+        focusProvider={focusProvider}
+        onStatus={refreshStatus}
         settings={settings}
         status={status}
         onSaved={refresh}

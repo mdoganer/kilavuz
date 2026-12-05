@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { ProviderCard, useProviders } from "@/ProviderCard";
 
 // Base UI selects need a non-empty value for "no choice".
 const AUTO = "__auto";
@@ -63,13 +64,18 @@ export function SettingsDrawer({
   settings,
   status,
   onSaved,
+  focusProvider,
+  onStatus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   settings: api.Settings;
   status: api.StatusDto;
   onSaved: () => Promise<void>;
+  focusProvider?: api.ProviderId | null;
+  onStatus?: () => void;
 }) {
+  const { statuses, live, refresh } = useProviders(onStatus);
   const [draft, setDraft] = useState(settings);
   const [lists, setLists] = useState<{ mics: string[]; tr: string[]; en: string[] }>({ mics: [], tr: [], en: [] });
   const [saving, setSaving] = useState(false);
@@ -81,6 +87,18 @@ export function SettingsDrawer({
     void Promise.all([api.listMics(), api.listVoices("tr"), api.listVoices("en")]).then(([mics, tr, en]) => setLists({ mics, tr, en }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // "Use this" changes the saved harness; keep the unsaved copy in step so Save doesn't undo it.
+  useEffect(() => {
+    setDraft((d) => ({ ...d, harness: settings.harness }));
+  }, [settings.harness]);
+
+  // Opened from the model picker or the signed-out toast: bring that card into view.
+  useEffect(() => {
+    if (!open || !focusProvider) return;
+    const id = setTimeout(() => document.getElementById(`provider-card-${focusProvider}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 400);
+    return () => clearTimeout(id);
+  }, [open, focusProvider, statuses.length]);
 
   const set = <K extends keyof api.Settings>(k: K, v: api.Settings[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const asItems = (xs: string[]) => xs.map((x) => ({ value: x, label: x }));
@@ -95,7 +113,7 @@ export function SettingsDrawer({
     try {
       const hotkey = await api.validateHotkey(draft.hotkey);
       // The tray may have changed the game while the drawer was open: start from the saved copy.
-      const next: api.Settings = { ...(await api.getSettings()), ...draft, game: draft.game.trim(), hotkey };
+      const next: api.Settings = { ...(await api.getSettings()), ...draft, connected: (await api.getSettings()).connected, game: draft.game.trim(), hotkey };
       await api.saveSettings(next);
       if (next.ui_language) setLang(next.ui_language);
       await onSaved();
@@ -123,6 +141,12 @@ export function SettingsDrawer({
               onChange={(e) => set("game", e.target.value)}
             />
           </Field>
+          <div className="flex flex-col gap-2">
+            <span className="text-sm text-muted-foreground">{t("providers.title")}</span>
+            {statuses.map((p) => (
+              <ProviderCard key={p.id} p={p} live={live[p.id]} inSettings inUse={settings.harness === p.id} onRefresh={() => void refresh()} />
+            ))}
+          </div>
           <Field label={t("main.ai")}>
             <span className="truncate text-sm">{aiLine(status, settings)}</span>
           </Field>
