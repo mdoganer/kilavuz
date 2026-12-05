@@ -32,6 +32,11 @@ echo $$ > "$d/agy.pid"
 if [ "$FAKE_MODE" = signed_in ]; then
   echo '{"conversation_id":"c1","status":"SUCCESS","response":"hello"}'; exit 0
 fi
+if [ ! -t 0 ]; then
+  # agy 1.5.22: signed out with stdin on a pipe, it refuses at once instead of asking for a code.
+  echo "Error: authentication required. Run 'agy' to log in, then retry." >&2
+  echo '{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out"}'; exit 1
+fi
 echo "Authentication required. Please visit the URL to log in:" >&2
 echo "  https://accounts.google.com/o/oauth2/auth?client_id=x&state=y" >&2
 echo "" >&2
