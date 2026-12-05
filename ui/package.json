@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "cd ../crates/kilavuz-app && tauri"
+    "tauri": "cd ../crates/kilavuz-app && tauri",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -17,7 +18,8 @@
     "@vitejs/plugin-react": "^6.3.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

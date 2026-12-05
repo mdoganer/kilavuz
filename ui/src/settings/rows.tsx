@@ -1,0 +1,211 @@
+// Every setting, declared once: its section, its strings (settings.row.<id>.title/.desc) and its control.
+import { useEffect, useState, type ReactNode } from "react";
+import { BotIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, type LucideIcon } from "lucide-react";
+import * as api from "@/api";
+import { t } from "@/i18n";
+import { accelFrom } from "@/hotkey";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { ProviderCard, type ProvidersState } from "@/ProviderCard";
+
+export type SectionId = "general" | "ai" | "voice" | "keyboard" | "advanced";
+
+export const SECTIONS: { id: SectionId; icon: LucideIcon }[] = [
+  { id: "general", icon: SettingsIcon },
+  { id: "ai", icon: BotIcon },
+  { id: "voice", icon: MicIcon },
+  { id: "keyboard", icon: KeyboardIcon },
+  { id: "advanced", icon: WrenchIcon },
+];
+
+export interface RowCtx {
+  settings: api.Settings;
+  status: api.StatusDto;
+  /** Saves these keys at once, on top of the latest saved settings. */
+  apply: (patch: Partial<api.Settings>) => Promise<void>;
+  lists: { mics: string[]; tr: string[]; en: string[] };
+  providers: ProvidersState;
+}
+
+export interface RowDef {
+  id: string;
+  section: SectionId;
+  render: (ctx: RowCtx) => ReactNode;
+  /** Spans the card (the provider cards) instead of title left, control right. */
+  wide?: boolean;
+}
+
+export const rowTitle = (id: string) => t(`settings.row.${id}.title`);
+export const rowDesc = (id: string) => t(`settings.row.${id}.desc`);
+/** What search looks through. */
+export const rowText = (id: string) => `${rowTitle(id)} ${rowDesc(id)}`;
+
+// Base UI selects need a non-empty value for "no choice".
+const AUTO = "__auto";
+
+interface Item { value: string; label: string }
+
+function Choice({ value, items, onChange }: { value: string; items: Item[]; onChange: (v: string) => void }) {
+  return (
+    <Select value={value} items={items} onValueChange={(v) => v != null && onChange(v as string)}>
+      <SelectTrigger size="sm" className="w-56">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((i) => (
+          <SelectItem key={i.value} value={i.value}>
+            {i.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+const langs = (): Item[] => [
+  { value: AUTO, label: t("settings.auto") },
+  { value: "tr", label: t("lang.tr") },
+  { value: "en", label: t("lang.en") },
+];
+const asItems = (xs: string[]) => xs.map((x) => ({ value: x, label: x }));
+
+/** The game name: saved on blur or Enter, not on every letter (a save can rebuild the AI). */
+function GameInput({ ctx }: { ctx: RowCtx }) {
+  const [draft, setDraft] = useState(ctx.settings.game);
+  useEffect(() => setDraft(ctx.settings.game), [ctx.settings.game]);
+  const commit = () => {
+    const game = draft.trim();
+    if (game !== ctx.settings.game) void ctx.apply({ game });
+  };
+  return (
+    <Input
+      className="h-8 w-56 text-sm"
+      value={draft}
+      placeholder={t("main.game_placeholder")}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+    />
+  );
+}
+
+/** Press the keys: each complete combination is saved; a refused one leaves the saved hotkey shown. */
+function HotkeyInput({ ctx }: { ctx: RowCtx }) {
+  return (
+    <Input
+      className="h-8 w-56 text-sm"
+      readOnly
+      value={ctx.settings.hotkey}
+      placeholder={t("settings.hotkey_help")}
+      onKeyDown={(e) => {
+        e.preventDefault();
+        const accel = accelFrom(e);
+        if (accel && accel !== ctx.settings.hotkey) void ctx.apply({ hotkey: accel });
+      }}
+    />
+  );
+}
+
+function Toggle({ ctx, k }: { ctx: RowCtx; k: "start_with_computer" | "show_popup" | "keep_history" | "developer_mode" }) {
+  return <Switch checked={ctx.settings[k]} onCheckedChange={(v) => void ctx.apply({ [k]: v })} />;
+}
+
+function Voice({ ctx, lang }: { ctx: RowCtx; lang: api.Lang }) {
+  const key = lang === "tr" ? "voice_tr" : "voice_en";
+  const value = ctx.settings[key];
+  const list = ctx.lists[lang];
+  return (
+    <div className="flex items-center gap-1">
+      <Button variant="ghost" size="icon-sm" aria-label={t("main.sample")} onClick={() => void api.saySample(lang, value)}>
+        <PlayIcon />
+      </Button>
+      <Choice value={value} items={asItems(list.length ? list : [value])} onChange={(v) => void ctx.apply({ [key]: v })} />
+    </div>
+  );
+}
+
+function Model({ ctx }: { ctx: RowCtx }) {
+  const s = ctx.settings;
+  const [key, models] =
+    s.harness === "antigravity"
+      ? (["antigravity_model", ctx.status.antigravity_models] as const)
+      : s.harness === "opencode"
+        ? (["opencode_model", ctx.status.opencode_models] as const)
+        : (["claude_model", ctx.status.claude_models] as const);
+  return <Choice value={s[key]} items={models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => void ctx.apply({ [key]: v })} />;
+}
+
+export const ROWS: RowDef[] = [
+  { id: "game", section: "general", render: (c) => <GameInput ctx={c} /> },
+  {
+    id: "ui_language",
+    section: "general",
+    render: (c) => <Choice value={c.settings.ui_language ?? AUTO} items={langs()} onChange={(v) => void c.apply({ ui_language: v === AUTO ? null : (v as api.Lang) })} />,
+  },
+  {
+    id: "speech_language",
+    section: "general",
+    render: (c) => (
+      <Choice
+        value={c.settings.language === "auto" ? AUTO : c.settings.language}
+        items={langs()}
+        onChange={(v) => void c.apply({ language: v === AUTO ? "auto" : (v as api.Lang) })}
+      />
+    ),
+  },
+  { id: "start_with_computer", section: "general", render: (c) => <Toggle ctx={c} k="start_with_computer" /> },
+  { id: "show_popup", section: "general", render: (c) => <Toggle ctx={c} k="show_popup" /> },
+  { id: "keep_history", section: "general", render: (c) => <Toggle ctx={c} k="keep_history" /> },
+  {
+    id: "providers",
+    section: "ai",
+    wide: true,
+    render: (c) => (
+      <div className="flex flex-col gap-2">
+        {c.providers.statuses.map((p) => (
+          <ProviderCard
+            key={p.id}
+            p={p}
+            live={c.providers.live[p.id]}
+            inSettings
+            inUse={c.settings.harness === p.id}
+            onRefresh={() => void c.providers.refresh()}
+            onFail={c.providers.fail}
+          />
+        ))}
+      </div>
+    ),
+  },
+  { id: "model", section: "ai", render: (c) => <Model ctx={c} /> },
+  {
+    id: "mic",
+    section: "voice",
+    render: (c) => (
+      <Choice
+        value={c.settings.input_device ?? AUTO}
+        items={[{ value: AUTO, label: t("settings.mic_default") }, ...asItems(c.lists.mics)]}
+        onChange={(v) => void c.apply({ input_device: v === AUTO ? null : v })}
+      />
+    ),
+  },
+  { id: "voice_tr", section: "voice", render: (c) => <Voice ctx={c} lang="tr" /> },
+  { id: "voice_en", section: "voice", render: (c) => <Voice ctx={c} lang="en" /> },
+  { id: "hotkey", section: "keyboard", render: (c) => <HotkeyInput ctx={c} /> },
+  {
+    id: "talk_mode",
+    section: "keyboard",
+    render: (c) => (
+      <Choice
+        value={c.settings.talk_mode}
+        items={[
+          { value: "hold", label: t("settings.mode_hold") },
+          { value: "toggle", label: t("settings.mode_toggle") },
+        ]}
+        onChange={(v) => void c.apply({ talk_mode: v as api.Settings["talk_mode"] })}
+      />
+    ),
+  },
+  { id: "developer_mode", section: "advanced", render: (c) => <Toggle ctx={c} k="developer_mode" /> },
+];
