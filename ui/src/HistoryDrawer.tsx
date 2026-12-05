@@ -78,72 +78,76 @@ export function HistoryDrawer({
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent>
-        <DrawerHeader className="pb-2">
-          <DrawerTitle>{t("history.title")}</DrawerTitle>
-        </DrawerHeader>
+        {/* One column as wide as the talk view; every row shares one left edge (px-5). */}
+        <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col">
+          <DrawerHeader className="px-5 pt-5 pb-3 text-left">
+            <DrawerTitle>{t("history.title")}</DrawerTitle>
+          </DrawerHeader>
 
-        {games.length > 1 && (
-          <div className="flex gap-1.5 overflow-x-auto px-4 pb-2">
-            {[null, ...games].map((g) => (
-              <button
-                key={g ?? "__all"}
-                type="button"
-                onClick={() => setGame(g)}
-                className={cn(
-                  "shrink-0 rounded-full px-3 py-1 text-xs transition-colors",
-                  game === g ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {g === null ? t("history.all") : g || t("history.no_game")}
-              </button>
+          {games.length > 1 && (
+            <div className="flex flex-wrap gap-1.5 px-5 pb-3">
+              {[null, ...games].map((g) => (
+                <button
+                  key={g ?? "__all"}
+                  type="button"
+                  onClick={() => setGame(g)}
+                  className={cn(
+                    "max-w-48 truncate rounded-full px-3 py-1 text-xs transition-colors",
+                    game === g ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {g === null ? t("history.all") : g || t("history.no_game")}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-4 select-text">
+            {!shown.length && (
+              <p className="py-8 text-center text-sm text-muted-foreground">{keepHistory ? t("history.empty") : t("history.off")}</p>
+            )}
+            {groups.map((g) => (
+              <section key={g.day} className="flex flex-col gap-0.5">
+                <h3 className="pb-1 text-xs font-medium text-muted-foreground first-letter:uppercase">{g.day}</h3>
+                {g.items.map((e) => {
+                  const isOpen = expanded === e.id;
+                  return (
+                    <div key={e.id} className={cn("-mx-3 rounded-xl transition-colors", isOpen ? "bg-secondary" : "hover:bg-secondary/60")}>
+                      <button type="button" onClick={() => setExpanded(isOpen ? null : e.id)} className="flex w-full items-baseline gap-3 px-3 py-2 text-left">
+                        <span className={cn("min-w-0 flex-1 text-sm", !isOpen && "truncate")}>{e.question}</span>
+                        <span className="shrink-0 text-[0.7rem] text-muted-foreground tabular-nums">{timeLabel(e.at)}</span>
+                      </button>
+                      {isOpen && (
+                        <div className="flex flex-col gap-2 px-3 pb-2.5">
+                          <p className="border-l-2 border-[var(--ember-orange)] pl-2.5 text-sm leading-relaxed whitespace-pre-wrap">{e.answer}</p>
+                          <div className="flex items-center gap-1 text-[0.7rem] text-muted-foreground">
+                            <span className="truncate">{[e.game || t("history.no_game"), e.model].join(" · ")}</span>
+                            <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={t("history.copy")} title={t("history.copy")} onClick={() => void copy(e.answer)}>
+                              <CopyIcon />
+                            </Button>
+                            <Button variant="ghost" size="icon-xs" aria-label={t("history.delete")} title={t("history.delete")} onClick={() => void remove(e.id)}>
+                              <Trash2Icon />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
             ))}
           </div>
-        )}
 
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-4 pb-2 select-text">
-          {!shown.length && (
-            <p className="py-8 text-center text-sm text-muted-foreground">{keepHistory ? t("history.empty") : t("history.off")}</p>
-          )}
-          {groups.map((g) => (
-            <section key={g.day} className="flex flex-col gap-1">
-              <h3 className="text-xs text-muted-foreground first-letter:uppercase">{g.day}</h3>
-              {g.items.map((e) => {
-                const isOpen = expanded === e.id;
-                return (
-                  <div key={e.id} className={cn("rounded-xl transition-colors", isOpen ? "bg-secondary" : "hover:bg-secondary/60")}>
-                    <button type="button" onClick={() => setExpanded(isOpen ? null : e.id)} className="flex w-full items-baseline gap-3 px-3 py-2 text-left">
-                      <span className={cn("min-w-0 flex-1 text-sm", !isOpen && "truncate")}>{e.question}</span>
-                      <span className="shrink-0 text-[0.7rem] text-muted-foreground tabular-nums">{timeLabel(e.at)}</span>
-                    </button>
-                    {isOpen && (
-                      <div className="flex flex-col gap-2 px-3 pb-2.5">
-                        <p className="border-l-2 border-[var(--ember-orange)] pl-2.5 text-sm leading-relaxed whitespace-pre-wrap">{e.answer}</p>
-                        <div className="flex items-center gap-1 text-[0.7rem] text-muted-foreground">
-                          <span className="truncate">{[e.game || t("history.no_game"), e.model].join(" · ")}</span>
-                          <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={t("history.copy")} title={t("history.copy")} onClick={() => void copy(e.answer)}>
-                            <CopyIcon />
-                          </Button>
-                          <Button variant="ghost" size="icon-xs" aria-label={t("history.delete")} title={t("history.delete")} onClick={() => void remove(e.id)}>
-                            <Trash2Icon />
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </section>
-          ))}
+          {/* Note centred in the drawer, Clear at the right: equal side columns keep the middle centred. */}
+          <DrawerFooter className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-t px-5 py-3">
+            <p className="col-start-2 text-center text-[0.7rem] text-muted-foreground">{t("history.note")}</p>
+            {entries.length > 0 && (
+              <Button variant={confirmClear ? "destructive" : "ghost"} size="sm" className="justify-self-end" onClick={() => void clear()}>
+                {confirmClear ? t("history.clear_confirm") : t("history.clear")}
+              </Button>
+            )}
+          </DrawerFooter>
         </div>
-
-        <DrawerFooter className="flex-row items-center gap-3">
-          <p className="flex-1 text-[0.7rem] text-muted-foreground">{t("history.note")}</p>
-          {entries.length > 0 && (
-            <Button variant={confirmClear ? "destructive" : "ghost"} size="sm" onClick={() => void clear()}>
-              {confirmClear ? t("history.clear_confirm") : t("history.clear")}
-            </Button>
-          )}
-        </DrawerFooter>
       </DrawerContent>
     </Drawer>
   );
