@@ -4,17 +4,13 @@ use crate::events::UiEvent;
 use crate::hotkey::HotkeyStatus;
 use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
 use kilavuz_core::capture::ScreenCapturer;
-use kilavuz_core::harness::claude::ClaudeCode;
-use kilavuz_core::harness::command::CommandHarness;
-use kilavuz_core::harness::antigravity::AntigravityCli;
-use kilavuz_core::harness::opencode::OpenCode;
+use kilavuz_core::harness::providers::{self, prompt_context};
 use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, State, TalkMode};
 use kilavuz_core::paths;
-use kilavuz_core::prompt::PromptContext;
-use kilavuz_core::settings::{HarnessKind, Settings, TalkModePref};
+use kilavuz_core::settings::{Settings, TalkModePref};
 use kilavuz_core::stt::Transcriber;
 use kilavuz_core::tts::Speaker;
 use std::path::{Path, PathBuf};
@@ -92,15 +88,6 @@ pub fn settings_path() -> PathBuf {
     paths::config_dir().join("settings.json")
 }
 
-pub fn prompt_ctx(s: &Settings) -> PromptContext {
-    PromptContext {
-        game: s.game.clone(),
-        notes: s.notes.clone(),
-        base_override: s.prompt_base.clone(),
-        game_override: s.prompt_per_game.get(&s.game).cloned(),
-    }
-}
-
 /// UI and spoken-error language: the setting, else the OS locale, else English.
 pub fn ui_lang(s: &Settings) -> Lang {
     s.ui_language.unwrap_or_else(crate::i18n::system_ui_lang)
@@ -115,12 +102,7 @@ fn talk_mode(s: &Settings) -> TalkMode {
 
 /// A harness for `s`, not yet started (cheap: no process until it is asked or warmed).
 pub fn harness_for(s: &Settings) -> Box<dyn Harness> {
-    match s.harness {
-        HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
-        HarnessKind::Antigravity => Box::new(AntigravityCli::new(None, s.antigravity_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
-        HarnessKind::OpenCode => Box::new(OpenCode::new(None, s.opencode_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
-        HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), HARNESS_TIMEOUT, prompt_ctx(s))),
-    }
+    providers::build(s, s.harness, HARNESS_TIMEOUT)
 }
 
 /// The real parts, wired the same way as `kilavuz-cli`.
@@ -254,7 +236,7 @@ impl AppState {
             Rebuild::None => {}
             Rebuild::Harness => {
                 if let Some(o) = &self.orchestrator {
-                    let (model, ctx) = (self.settings.active_model().to_string(), prompt_ctx(&self.settings));
+                    let (model, ctx) = (self.settings.active_model().to_string(), prompt_context(&self.settings));
                     o.configure_harness(move |h| {
                         h.set_model(&model);
                         h.set_context(ctx);
@@ -353,6 +335,7 @@ mod tests {
     use super::*;
     use crate::test_fakes::Fakes;
     use kilavuz_core::orchestrator::{Event, Input, State};
+    use kilavuz_core::settings::HarnessKind;
     use kilavuz_core::settings::Settings;
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
