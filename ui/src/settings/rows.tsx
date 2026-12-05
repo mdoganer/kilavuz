@@ -35,6 +35,8 @@ export interface RowDef {
   render: (ctx: RowCtx) => ReactNode;
   /** Spans the card (the provider cards) instead of title left, control right. */
   wide?: boolean;
+  /** Shown only in developer mode. */
+  devOnly?: boolean;
 }
 
 export const rowTitle = (id: string) => t(`settings.row.${id}.title`);
@@ -103,6 +105,41 @@ function HotkeyInput({ ctx }: { ctx: RowCtx }) {
         e.preventDefault();
         const accel = accelFrom(e);
         if (accel && accel !== ctx.settings.hotkey) void ctx.apply({ hotkey: accel });
+      }}
+    />
+  );
+}
+
+/** A multi-line text setting, saved when the box loses focus (not on every letter). */
+function PromptBox({ value, placeholder, disabled, onCommit }: { value: string; placeholder: string; disabled?: boolean; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <textarea
+      className="min-h-24 w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/40 disabled:opacity-50"
+      value={draft}
+      placeholder={placeholder}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+    />
+  );
+}
+
+/** The extra prompt for the game set in General; empty removes it. */
+function GamePrompt({ ctx }: { ctx: RowCtx }) {
+  const game = ctx.settings.game.trim();
+  const map = ctx.settings.prompt_per_game;
+  return (
+    <PromptBox
+      value={game ? (map[game] ?? "") : ""}
+      placeholder={game ? t("settings.row.prompt_game.placeholder", { game }) : t("settings.row.prompt_game.no_game")}
+      disabled={!game}
+      onCommit={(v) => {
+        const next = { ...map };
+        if (v.trim()) next[game] = v.trim();
+        else delete next[game];
+        void ctx.apply({ prompt_per_game: next });
       }}
     />
   );
@@ -208,4 +245,25 @@ export const ROWS: RowDef[] = [
     ),
   },
   { id: "developer_mode", section: "advanced", render: (c) => <Toggle ctx={c} k="developer_mode" /> },
+  {
+    id: "prompt_base",
+    section: "advanced",
+    wide: true,
+    devOnly: true,
+    render: (c) => (
+      <PromptBox
+        value={c.settings.prompt_base ?? ""}
+        placeholder={t("settings.row.prompt_base.placeholder")}
+        onCommit={(v) => void c.apply({ prompt_base: v.trim() ? v.trim() : null })}
+      />
+    ),
+  },
+  { id: "prompt_game", section: "advanced", wide: true, devOnly: true, render: (c) => <GamePrompt ctx={c} /> },
+  {
+    id: "notes",
+    section: "advanced",
+    wide: true,
+    devOnly: true,
+    render: (c) => <PromptBox value={c.settings.notes} placeholder={t("settings.row.notes.placeholder")} onCommit={(v) => void c.apply({ notes: v.trim() })} />,
+  },
 ];

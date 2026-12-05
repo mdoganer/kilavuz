@@ -7,3 +7,8 @@ export function filterRows<R extends { id: string; section: string }>(rows: R[],
   if (!q) return [];
   return rows.filter((r) => text(r.id).toLocaleLowerCase("tr").includes(q));
 }
+
+/** Rows the user can see now: developer-only rows appear only in developer mode. */
+export function visibleRows<R extends { devOnly?: boolean }>(rows: R[], developer: boolean): R[] {
+  return rows.filter((r) => !r.devOnly || developer);
+}
