@@ -75,7 +75,7 @@ export function SettingsDrawer({
   focusProvider?: api.ProviderId | null;
   onStatus?: () => void;
 }) {
-  const { statuses, live, refresh } = useProviders(onStatus);
+  const { statuses, live, refresh, fail } = useProviders(onStatus);
   const [draft, setDraft] = useState(settings);
   const [lists, setLists] = useState<{ mics: string[]; tr: string[]; en: string[] }>({ mics: [], tr: [], en: [] });
   const [saving, setSaving] = useState(false);
@@ -144,7 +144,7 @@ export function SettingsDrawer({
           <div className="flex flex-col gap-2">
             <span className="text-sm text-muted-foreground">{t("providers.title")}</span>
             {statuses.map((p) => (
-              <ProviderCard key={p.id} p={p} live={live[p.id]} inSettings inUse={settings.harness === p.id} onRefresh={() => void refresh()} />
+              <ProviderCard key={p.id} p={p} live={live[p.id]} inSettings inUse={settings.harness === p.id} onRefresh={() => void refresh()} onFail={fail} />
             ))}
           </div>
           <Field label={t("main.ai")}>

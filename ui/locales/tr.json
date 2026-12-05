@@ -100,7 +100,6 @@
   "connect.title": "Bir yapay zekâya bağlan",
   "connect.intro": "Birini seç ve giriş yap. Kılavuz ona bir deneme sorusu sorar.",
   "connect.continue": "Devam",
-  "connect.skip": "Şimdilik geç",
   "providers.not_installed": "Kurulu değil",
   "providers.install": "Nasıl kurulur",
   "providers.check_again": "Yeniden kontrol et",
