@@ -18,3 +18,21 @@ Machine: CachyOS, KDE Plasma 6.8.3, Wayland, 1920×1200. Build: `feat/kilavuz-ap
 Findings while checking:
 - The Linux tray (appindicator) has no tooltip, so the status line is the first, greyed-out tray menu item (checked over D-Bus: `Kılavuz: Ready · Ctrl+Shift+G`).
 - On native Wayland, `primary_monitor()` is `None`; the popup uses the monitor under the cursor.
+
+## Providers (connect an AI from the app)
+
+Design: `docs/superpowers/specs/2026-12-05-provider-connect-design.md`. Use a fresh profile: move `~/.config/kilavuz/settings.json` aside first. Each item is run by a person, once on Linux and once on Windows. Nothing here has been run yet.
+
+| # | Check | Linux | Windows |
+|---|---|---|---|
+| P1 | Fresh profile → the Connect screen appears (after the speech-model download) | to be run by the owner | to be run by the owner |
+| P2 | Claude: Sign in → the browser opens → back in the app the card shows Signed in → Test → ✓ | to be run by the owner | to be run by the owner |
+| P3 | Antigravity: Sign in → URL shown → sign in in the browser → paste the code in the box → Signed in → Test → ✓ | to be run by the owner | to be run by the owner |
+| P4 | OpenCode: Test with free models → ✓ (a "Free usage limit reached" answer is a quota note, not a failure). Then Connect a provider → a terminal opens → after closing it, new models appear | to be run by the owner | to be run by the owner |
+| P5 | After connecting, the main view appears | to be run by the owner | to be run by the owner |
+| P6 | Cancel each sign-in halfway → no `claude` or `agy` process is left (`pgrep -a claude; pgrep -a agy`) | to be run by the owner | to be run by the owner |
+| P7 | Quit the app during a sign-in → no `claude` or `agy` process is left | to be run by the owner | to be run by the owner |
+| P8 | Existing install (settings without `connected`) → the Connect screen shows once, and the already signed-in provider shows Test | to be run by the owner | to be run by the owner |
+| P9 | OPEN, Antigravity on a signed-out account (see `docs/superpowers/2026-12-05-agy-login-notes.md`): the URL appears; pasting the code completes sign-in; a wrong code shows a failure; the 60 s countdown ends in Try again | to be run by the owner | to be run by the owner |
+
+If P9 fails (pasting to stdin does not complete the login), fall back for Antigravity only: `start_agy` becomes `terminal_command(&["agy"], …)` (a terminal running `agy`) and the paste box is dropped. Also open for Windows: the `claude`/`agy`/`opencode` program names (`.exe`/`.cmd`), and that `claude auth login` opens the browser from a windowless process.
