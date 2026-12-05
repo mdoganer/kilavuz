@@ -36,7 +36,6 @@ what Kılavuz's questions cost.
 - Usage readings are kept per harness (`claude_code`, `antigravity`), cached on disk as today
   (`usage.json` becomes a map), and sent with the existing `usage` event.
 - Antigravity limits are read only after each answered question while Antigravity is active (the owner: no timed or background reads). At start, on focus and in settings the last saved reading is shown.
-  when settings' Usage section opens, and on window focus, at most once a minute.
 - Token counts go to a `tokens` table in the existing local database (`at, harness, model, input,
   output`), recorded for every answered question regardless of "Save history" (numbers only, no text).
 - Command `usage_report() -> UsageReport`: per provider, its limit windows (if any) and token totals
