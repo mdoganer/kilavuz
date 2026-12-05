@@ -78,8 +78,6 @@ function stale(p: api.ProviderDto, l: Live): boolean {
 export function useProviders(onStatus?: () => void): ProvidersState {
   const [statuses, setStatuses] = useState<api.ProviderDto[]>([]);
   const [live, setLive] = useState<Partial<Record<api.ProviderId, Live>>>({});
-  const liveRef = useRef(live);
-  liveRef.current = live;
   const statusRef = useRef(onStatus);
   statusRef.current = onStatus;
 
@@ -125,10 +123,11 @@ export function useProviders(onStatus?: () => void): ProvidersState {
       if (e.kind !== "provider") return;
       const { id, kind: _kind, ...step } = e;
       const s = step as api.ProviderStep;
-      const prev = liveRef.current[id];
-      // A cancel, or a sign-in timing out, is not an error: back to the saved state.
-      const quiet = s.step === "cancelled" || (s.step === "failed" && s.detail === "timed out" && prev?.during !== "test");
       setLive((l) => {
+        // From the updater's own state, not a ref: steps can arrive faster than renders.
+        const prev = l[id];
+        // A cancel, or a sign-in timing out, is not an error: back to the saved state.
+        const quiet = s.step === "cancelled" || (s.step === "failed" && s.detail === "timed out" && prev?.during !== "test");
         const next = { ...l };
         if (quiet) {
           delete next[id];

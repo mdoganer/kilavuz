@@ -2,6 +2,7 @@
 
 use crate::hotkey::HotkeyStatus;
 use crate::state::AppState;
+use kilavuz_core::error::UserError;
 use kilavuz_core::harness::HarnessStatus;
 use kilavuz_core::orchestrator::{Event, State};
 use serde::ser::SerializeMap;
@@ -89,6 +90,8 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
     std::thread::spawn(move || {
         for e in rx {
             let idle = e == Event::State(State::Idle);
+            // Signed out mid-game: the cached harness status (drawer, toast) must say so.
+            let signed_out = e == Event::Error(UserError::NotSignedIn);
             let tray_change = match &e {
                 Event::State(_) => Some(false),
                 Event::Error(_) => Some(true),
@@ -99,6 +102,9 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
                 st.lock().unwrap().on_event(&e);
             }
             emit(&app, UiEvent::Core(e));
+            if signed_out && app.try_state::<Mutex<AppState>>().is_some() {
+                crate::commands::refresh_harness_status(&app);
+            }
             if idle {
                 if let Some(st) = app.try_state::<Mutex<AppState>>() {
                     st.lock().unwrap().on_idle();

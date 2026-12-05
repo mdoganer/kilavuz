@@ -5,7 +5,7 @@ use crate::state::{AppState, HARNESS_TIMEOUT};
 use kilavuz_core::harness::login::{self, LoginHandle, LoginStep};
 use kilavuz_core::harness::providers::{self, ProviderId};
 use kilavuz_core::harness::{process, HarnessError};
-use kilavuz_core::settings::Settings;
+use kilavuz_core::settings::{HarnessKind, Settings};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -79,25 +79,29 @@ impl Login for LoginHandle {
 #[derive(Default)]
 pub struct Logins {
     current: Mutex<Option<(ProviderId, Box<dyn Login>)>>,
-    /// Bumped for each new sign-in (and at shutdown): steps of older ones are dropped.
-    generation: Arc<AtomicU64>,
+    /// Per provider (in `ProviderId::ALL` order): bumped for each new sign-in to it, and for all
+    /// at shutdown. Steps of that provider's older sign-ins are dropped.
+    generations: Arc<[AtomicU64; 3]>,
 }
 
 impl Logins {
-    /// Starts a new generation and wraps `on_step` so it only forwards while that generation is
-    /// current. Call it for a new sign-in before starting it, so the old one's late steps
-    /// (its `Cancelled` too) never reach the UI.
-    pub fn gated(&self, on_step: Box<dyn Fn(LoginStep) + Send>) -> Box<dyn Fn(LoginStep) + Send> {
-        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let current = self.generation.clone();
+    /// Starts a new generation for `id` and wraps `on_step` so it only forwards while that
+    /// generation is current. Call it for a new sign-in before starting it: a retry on the same
+    /// card never shows the old sign-in's late steps (its `Cancelled` too). A sign-in to another
+    /// provider leaves this gate open, so when it replaces this one, this card hears `Cancelled`.
+    pub fn gated(&self, id: ProviderId, on_step: Box<dyn Fn(LoginStep) + Send>) -> Box<dyn Fn(LoginStep) + Send> {
+        let i = ProviderId::ALL.iter().position(|p| *p == id).unwrap_or(0);
+        let gen = self.generations[i].fetch_add(1, Ordering::SeqCst) + 1;
+        let all = self.generations.clone();
         Box::new(move |step| {
-            if current.load(Ordering::SeqCst) == gen {
+            if all[i].load(Ordering::SeqCst) == gen {
                 on_step(step);
             }
         })
     }
 
-    /// Makes `login` the running sign-in, cancelling (and so killing) the one before it.
+    /// Makes `login` the running sign-in, cancelling (and so killing) the one before it. Its
+    /// `Cancelled` reaches its card only if it was for another provider (see `gated`).
     pub fn start(&self, id: ProviderId, login: Box<dyn Login>) {
         let old = self.lock().replace((id, login));
         if let Some((_, old)) = old {
@@ -121,7 +125,9 @@ impl Logins {
 
     /// At app exit: drops the running sign-in, which kills its process, with no step sent.
     pub fn shutdown(&self) {
-        self.generation.fetch_add(1, Ordering::SeqCst);
+        for g in self.generations.iter() {
+            g.fetch_add(1, Ordering::SeqCst);
+        }
         let cur = self.lock().take();
         drop(cur);
     }
@@ -144,6 +150,28 @@ pub fn after_test(s: &mut Settings, id: ProviderId, result: Result<String, Harne
             }
             ProviderStep::Failed(e.to_string())
         }
+    }
+}
+
+/// The step to show after a test: a pass that could not be saved is not connected.
+pub fn test_step(step: ProviderStep, saved: Result<(), String>) -> ProviderStep {
+    match saved {
+        Ok(()) => step,
+        Err(e) => ProviderStep::Failed(format!("could not save settings: {e}")),
+    }
+}
+
+/// Whether `step` for `id` may have changed the active harness's sign-in state, so the cached
+/// harness status (drawer AI line, signed-out toast) should be asked again.
+pub fn refreshes_harness(id: ProviderId, step: &ProviderStep, active: HarnessKind) -> bool {
+    matches!(step, ProviderStep::SignedIn | ProviderStep::Connected(_)) && id.kind() == active
+}
+
+/// Re-checks the harness status if `step` for `id` concerns the active harness.
+fn refresh_if_active(app: &AppHandle, id: ProviderId, step: &ProviderStep) {
+    let active = app.state::<Mutex<AppState>>().lock().unwrap().settings.harness;
+    if refreshes_harness(id, step, active) {
+        crate::commands::refresh_harness_status(app);
     }
 }
 
@@ -216,7 +244,7 @@ pub fn provider_sign_in(app: AppHandle, logins: tauri::State<Logins>, id: Provid
     let program = process::resolve_program(id.program(), &process::default_extra_dirs()).ok_or("not installed")?;
     let a = app.clone();
     // Gated first: from here on the previous sign-in's steps are dropped.
-    let on_step = logins.gated(Box::new(move |step| {
+    let on_step = logins.gated(id, Box::new(move |step| {
         // Claude opens the browser itself; agy only prints its link.
         if let (ProviderId::Antigravity, LoginStep::Url(u)) = (id, &step) {
             use tauri_plugin_opener::OpenerExt;
@@ -224,7 +252,9 @@ pub fn provider_sign_in(app: AppHandle, logins: tauri::State<Logins>, id: Provid
                 eprintln!("kilavuz: could not open the sign-in page: {e}");
             }
         }
-        send(&a, id, step.into());
+        let step = ProviderStep::from(step);
+        refresh_if_active(&a, id, &step);
+        send(&a, id, step);
     }));
     let handle = match id {
         ProviderId::ClaudeCode => login::start_claude(&program, CLAUDE_POLL, CLAUDE_GIVE_UP, on_step),
@@ -253,9 +283,8 @@ pub fn provider_test(app: AppHandle, id: ProviderId) {
         let result = providers::run_test(&settings, id, HARNESS_TIMEOUT);
         let mut step = ProviderStep::Testing;
         let saved = update_settings(&app, |s| step = after_test(s, id, result, crate::history::now()));
-        if let Err(e) = saved {
-            eprintln!("kilavuz: could not save settings: {e}");
-        }
+        let step = test_step(step, saved);
+        refresh_if_active(&app, id, &step);
         send(&app, id, step);
     });
 }
@@ -271,7 +300,11 @@ pub fn provider_use(app: AppHandle, id: ProviderId) -> Result<(), String> {
 pub fn opencode_connect_terminal() -> Option<String> {
     let dirs = process::default_extra_dirs();
     let env = std::env::var("TERMINAL").ok();
-    let found = login::terminal_command(&OPENCODE_LOGIN, env.as_deref(), &|t| process::resolve_program(t, &dirs).is_some());
+    // By full path: the terminal's PATH may lack the folder where it was found.
+    let opencode = process::resolve_program(OPENCODE_LOGIN[0], &dirs);
+    let opencode = opencode.as_ref().map_or(OPENCODE_LOGIN[0].into(), |p| p.to_string_lossy());
+    let cmd = [&*opencode, OPENCODE_LOGIN[1], OPENCODE_LOGIN[2]];
+    let found = login::terminal_command(&cmd, env.as_deref(), &|t| process::resolve_program(t, &dirs).is_some());
     let opened = found.is_some_and(|(prog, args)| {
         let path = process::resolve_program(&prog, &dirs).unwrap_or_else(|| prog.into());
         process::command(&path).args(args).spawn().is_ok()
@@ -318,7 +351,7 @@ mod tests {
         let logins = Logins::default();
         let forward = |tag: &'static str| {
             let seen = seen.clone();
-            logins.gated(Box::new(move |s: LoginStep| seen.lock().unwrap().push((tag, s))))
+            logins.gated(ProviderId::ClaudeCode, Box::new(move |s: LoginStep| seen.lock().unwrap().push((tag, s))))
         };
         let a = forward("a");
         a(LoginStep::Waiting);
@@ -334,6 +367,74 @@ mod tests {
             *seen.lock().unwrap(),
             vec![("a", LoginStep::Waiting), ("b", LoginStep::Waiting), ("b", LoginStep::Cancelled)]
         );
+    }
+
+    /// Sends `Cancelled` through its own step callback when cancelled, like `LoginHandle`.
+    struct StepLogin(Box<dyn Fn(LoginStep) + Send>);
+    impl Login for StepLogin {
+        fn submit_code(&self, _: &str) {}
+        fn cancel(&self) {
+            (self.0)(LoginStep::Cancelled);
+        }
+    }
+
+    #[test]
+    fn sign_in_on_another_card_cancels_the_old_one_visibly() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let logins = Logins::default();
+        let forward = |id: ProviderId| {
+            let seen = seen.clone();
+            logins.gated(id, Box::new(move |s: LoginStep| seen.lock().unwrap().push((id, s))))
+        };
+        let claude = forward(ProviderId::ClaudeCode);
+        claude(LoginStep::Waiting);
+        logins.start(ProviderId::ClaudeCode, Box::new(StepLogin(claude)));
+        let agy = forward(ProviderId::Antigravity);
+        logins.start(ProviderId::Antigravity, Box::new(StepLogin(agy)));
+        // The Claude card hears its sign-in ended; the new one is untouched.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(ProviderId::ClaudeCode, LoginStep::Waiting), (ProviderId::ClaudeCode, LoginStep::Cancelled)]
+        );
+        logins.cancel();
+        assert_eq!(seen.lock().unwrap().last(), Some(&(ProviderId::Antigravity, LoginStep::Cancelled)));
+    }
+
+    #[test]
+    fn same_card_retry_still_hides_the_old_cancel() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let logins = Logins::default();
+        let forward = |tag: &'static str| {
+            let seen = seen.clone();
+            logins.gated(ProviderId::Antigravity, Box::new(move |s: LoginStep| seen.lock().unwrap().push((tag, s))))
+        };
+        logins.start(ProviderId::Antigravity, Box::new(StepLogin(forward("a"))));
+        let b = forward("b");
+        logins.start(ProviderId::Antigravity, Box::new(FakeLogin::default()));
+        b(LoginStep::Waiting);
+        assert_eq!(*seen.lock().unwrap(), vec![("b", LoginStep::Waiting)]);
+    }
+
+    #[test]
+    fn harness_status_is_rechecked_after_the_active_one_signs_in() {
+        let ok = ProviderStep::Connected("Red".into());
+        assert!(refreshes_harness(ProviderId::ClaudeCode, &ProviderStep::SignedIn, HarnessKind::ClaudeCode));
+        assert!(refreshes_harness(ProviderId::Antigravity, &ok, HarnessKind::Antigravity));
+        assert!(!refreshes_harness(ProviderId::Antigravity, &ok, HarnessKind::ClaudeCode));
+        assert!(!refreshes_harness(ProviderId::ClaudeCode, &ProviderStep::Waiting, HarnessKind::ClaudeCode));
+        assert!(!refreshes_harness(ProviderId::ClaudeCode, &ProviderStep::Failed("x".into()), HarnessKind::ClaudeCode));
+    }
+
+    #[test]
+    fn unsaved_test_pass_is_a_failure() {
+        let ok = ProviderStep::Connected("Red".into());
+        assert_eq!(test_step(ok.clone(), Ok(())), ok);
+        assert_eq!(
+            test_step(ok, Err("disk full".into())),
+            ProviderStep::Failed("could not save settings: disk full".into())
+        );
+        let failed = ProviderStep::Failed("timed out".into());
+        assert_eq!(test_step(failed.clone(), Ok(())), failed);
     }
 
     struct DropLogin(Arc<Mutex<Vec<String>>>);
@@ -355,7 +456,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let logins = Logins::default();
         let s2 = seen.clone();
-        let step = logins.gated(Box::new(move |s: LoginStep| s2.lock().unwrap().push(s)));
+        let step = logins.gated(ProviderId::Antigravity, Box::new(move |s: LoginStep| s2.lock().unwrap().push(s)));
         logins.start(ProviderId::Antigravity, Box::new(DropLogin(log.clone())));
         logins.shutdown();
         assert_eq!(*log.lock().unwrap(), vec!["drop"]); // killed by Drop, no Cancelled
