@@ -51,14 +51,25 @@ export function App() {
   const holding = useRef(false);
   const level = useRef(0);
 
+  // Refreshes can overlap (several quick settings changes): only the newest one is applied.
+  const refreshSeq = useRef(0);
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     const [s, st] = await Promise.all([api.getSettings(), api.getStatus()]);
+    if (seq !== refreshSeq.current) return;
     setLang(s.ui_language ?? st.ui_lang);
     setLangTick((n) => n + 1);
     setSettings(s);
     setStatus(st);
     setState(st.state);
     setConnectOpen((open) => open ?? (Object.keys(s.connected).length === 0 && s.harness !== "command"));
+  }, []);
+  // A settings change was saved: show it at once, without waiting for the status refresh.
+  const applied = useCallback((s: api.Settings) => {
+    refreshSeq.current++; // an older refresh still in flight must not show the previous values
+    setSettings(s);
+    if (s.ui_language) setLang(s.ui_language);
+    setLangTick((n) => n + 1);
   }, []);
   // Just the status (OpenCode's model list, install state), without touching anything else.
   const refreshStatus = useCallback(() => void api.getStatus().then(setStatus).catch(() => undefined), []);
@@ -176,6 +187,7 @@ export function App() {
             setSettingsOpen(false);
             setFocusProvider(null);
           }}
+          onApplied={applied}
           onSaved={refresh}
           onStatus={refreshStatus}
           focusSection={focusProvider ? "ai" : undefined}

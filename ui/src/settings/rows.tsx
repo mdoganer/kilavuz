@@ -4,6 +4,7 @@ import { BotIcon, GaugeIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, Pl
 import * as api from "@/api";
 import { t } from "@/i18n";
 import { accelFrom } from "@/hotkey";
+import { hotkeyKey } from "./keys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -94,18 +95,28 @@ function GameInput({ ctx }: { ctx: RowCtx }) {
   );
 }
 
-/** Press the keys: each complete combination is saved; a refused one leaves the saved hotkey shown. */
+/** Press the keys: the combination is a draft until Enter or leaving the box, then saved (a refused
+ *  one shows the saved hotkey again). Tab and Shift+Tab move focus and never become the hotkey. */
 function HotkeyInput({ ctx }: { ctx: RowCtx }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null || draft === ctx.settings.hotkey) return setDraft(null);
+    void ctx.apply({ hotkey: draft }).then(() => setDraft(null));
+  };
   return (
     <Input
       className="h-8 w-56 text-sm"
       readOnly
-      value={ctx.settings.hotkey}
+      value={draft ?? ctx.settings.hotkey}
       placeholder={t("settings.hotkey_help")}
+      onBlur={commit}
       onKeyDown={(e) => {
+        const what = hotkeyKey(e);
+        if (what === "pass") return;
         e.preventDefault();
+        if (what === "commit") return (e.currentTarget as HTMLInputElement).blur();
         const accel = accelFrom(e);
-        if (accel && accel !== ctx.settings.hotkey) void ctx.apply({ hotkey: accel });
+        if (accel) setDraft(accel);
       }}
     />
   );

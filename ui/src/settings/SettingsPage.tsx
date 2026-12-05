@@ -27,6 +27,7 @@ export function SettingsPage({
   settings,
   status,
   onBack,
+  onApplied,
   onSaved,
   onStatus,
   focusSection,
@@ -35,13 +36,15 @@ export function SettingsPage({
   settings: api.Settings;
   status: api.StatusDto;
   onBack: () => void;
+  /** A change was saved: show these settings right away. */
+  onApplied: (s: api.Settings) => void;
   onSaved: () => Promise<void>;
   onStatus?: () => void;
   focusSection?: SectionId;
   focusProvider?: api.ProviderId | null;
 }) {
   const providers = useProviders(onStatus);
-  const apply = useApplySetting(onSaved);
+  const apply = useApplySetting(onApplied, onSaved);
   const [section, setSection] = useState<SectionId>(focusSection ?? "general");
   const [query, setQuery] = useState("");
   const [lists, setLists] = useState<RowCtx["lists"]>({ mics: [], tr: [], en: [] });
