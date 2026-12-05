@@ -80,7 +80,7 @@ impl Session {
 }
 
 /// Kills the child and, on Windows, its children too (`claude.cmd` runs node.exe under cmd.exe).
-fn kill_tree(child: &mut Child) {
+pub(super) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
         let mut c = command(Path::new("taskkill"));
