@@ -81,7 +81,12 @@ pub fn terminal_command(
     ]);
     for term in candidates {
         if exists(term) {
-            let flag = if matches!(term, "gnome-terminal" | "kgx") { "--" } else { "-e" };
+            let flag = match term {
+                "gnome-terminal" | "kgx" => "--",
+                // Its `-e` takes the command as one string.
+                "xfce4-terminal" => "-x",
+                _ => "-e",
+            };
             let mut args = vec![flag.to_string()];
             args.extend(cmd.iter().map(|s| s.to_string()));
             return Some((term.to_string(), args));
@@ -297,9 +302,10 @@ pub fn start_claude(program: &Path, poll: Duration, give_up: Duration, on_step: 
 
 /// Runs `agy -p=hi --output-format json`, which asks for a code on stdin when signed out.
 pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> LoginHandle {
-    let (shared, _) = Shared::new(on_step);
+    let (shared, stop_rx) = Shared::new(on_step);
     let (s, program): (_, PathBuf) = (shared.clone(), program.to_path_buf());
     std::thread::spawn(move || {
+        s.send(LoginStep::Waiting);
         let mut cmd = command(&program);
         cmd.args(["-p=hi", "--output-format", "json"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match cmd.spawn() {
@@ -333,8 +339,17 @@ pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> Logi
             err_text.push('\n');
         }
         let out = out.join().unwrap_or_default();
-        if let Some(mut c) = lock(&s.child).take() {
-            let _ = c.wait();
+        // Polled, never waited on under the lock: a cancel meanwhile must be able to kill it.
+        loop {
+            {
+                let mut slot = lock(&s.child);
+                if !matches!(slot.as_mut().map(|c| c.try_wait()), Some(Ok(None))) {
+                    slot.take(); // exited, or already killed and reaped by a cancel
+                    break;
+                }
+            }
+            // Wakes at once when the sign-in is stopped.
+            let _ = stop_rx.recv_timeout(Duration::from_millis(20));
         }
         s.wants_code.store(false, Ordering::SeqCst);
         let json = parse_json(&out);
@@ -383,6 +398,9 @@ mod tests {
         assert_eq!(terminal_command(&cmd, None, &yes).unwrap().0, "konsole");
         let gt = terminal_command(&cmd, None, &|p| p == "gnome-terminal").unwrap();
         assert_eq!(gt.1[0], "--");
+        // xfce4-terminal's -e takes one string; -x takes the rest of the line as the command.
+        let xf = terminal_command(&cmd, None, &|p| p == "xfce4-terminal").unwrap();
+        assert_eq!(xf.1, ["-x", "opencode", "auth", "login"]);
     }
 
     #[cfg(not(windows))]

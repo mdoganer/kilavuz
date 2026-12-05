@@ -28,6 +28,7 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   exit 0
 fi
 # agy -p=hi --output-format json
+echo $$ > "$d/agy.pid"
 if [ "$FAKE_MODE" = signed_in ]; then
   echo '{"conversation_id":"c1","status":"SUCCESS","response":"hello"}'; exit 0
 fi
@@ -36,10 +37,16 @@ echo "  https://accounts.google.com/o/oauth2/auth?client_id=x&state=y" >&2
 echo "" >&2
 echo "Waiting for authentication (timeout 60s)..." >&2
 echo "Or, paste the authorization code here and press Enter:" >&2
+if [ "$FAKE_MODE" = closed ]; then
+  # Closes its output but keeps running: the driver is then waiting for it to exit.
+  exec >&- 2>&-
+  exec sleep 5
+fi
 if [ "$FAKE_MODE" = timeout ]; then
   echo '{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out"}'; exit 1
 fi
 read line
+echo "$line" > "$d/code"
 if [ "$line" = good-code ]; then
   echo '{"conversation_id":"c2","status":"SUCCESS","response":"hello"}'
 else
@@ -181,6 +188,7 @@ fn agy_asks_for_code_and_accepts_it() {
     assert_eq!(
         steps_until_done(&rx, Some(&h), Some("  good-code \n")),
         [
+            LoginStep::Waiting,
             LoginStep::Url("https://accounts.google.com/o/oauth2/auth?client_id=x&state=y".into()),
             LoginStep::NeedCode,
             LoginStep::SignedIn
@@ -212,7 +220,7 @@ fn agy_already_signed_in() {
     let (cb, rx) = collector();
     let h = start_agy(&prog, cb);
     h.submit_code("ignored");
-    assert_eq!(steps_until_done(&rx, None, None), [LoginStep::SignedIn]);
+    assert_eq!(steps_until_done(&rx, None, None), [LoginStep::Waiting, LoginStep::SignedIn]);
 }
 
 fn alive(pid: &str) -> bool {
@@ -220,7 +228,11 @@ fn alive(pid: &str) -> bool {
 }
 
 fn wait_for_pid(dir: &Path) -> String {
-    let file = dir.join("login.pid");
+    wait_for_pid_file(dir, "login.pid")
+}
+
+fn wait_for_pid_file(dir: &Path, name: &str) -> String {
+    let file = dir.join(name);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(pid) = std::fs::read_to_string(&file) {
@@ -269,6 +281,59 @@ fn drop_kills_the_login_process_quietly() {
     drop(h);
     assert!(gone_within_1s(&pid), "login process still running");
     assert_eq!(rx.recv_timeout(Duration::from_millis(200)).ok(), None);
+}
+
+/// Steps up to and including `want`.
+fn steps_until(rx: &Receiver<LoginStep>, want: &LoginStep) -> Vec<LoginStep> {
+    let mut seen = Vec::new();
+    while seen.last() != Some(want) {
+        seen.push(rx.recv_timeout(Duration::from_secs(5)).expect("a step within 5 s"));
+    }
+    seen
+}
+
+#[test]
+fn agy_cancel_kills_it_and_sends_cancelled() {
+    let (dir, prog) = fake("ok");
+    let (cb, rx) = collector();
+    let h = start_agy(&prog, cb);
+    let pid = wait_for_pid_file(dir.path(), "agy.pid");
+    assert_eq!(steps_until(&rx, &LoginStep::NeedCode)[0], LoginStep::Waiting);
+    h.cancel();
+    assert_eq!(steps_until_done(&rx, None, None), [LoginStep::Cancelled]);
+    assert!(gone_within_1s(&pid), "agy still running");
+}
+
+#[test]
+fn agy_code_after_a_terminal_step_is_ignored() {
+    let (dir, prog) = fake("timeout");
+    let (cb, rx) = collector();
+    let h = start_agy(&prog, cb);
+    assert_eq!(steps_until_done(&rx, None, None).last(), Some(&LoginStep::Failed("timed out".into())));
+    h.submit_code("good-code");
+    h.cancel();
+    assert_eq!(rx.recv_timeout(Duration::from_millis(200)).ok(), None, "nothing after the terminal step");
+    assert!(!dir.path().join("code").exists());
+}
+
+#[test]
+fn agy_cancel_does_not_wait_for_the_process_to_exit() {
+    // agy closed its output but runs on: the driver is in `wait()`. Cancel must still return
+    // at once (and kill it), not block until agy exits by itself.
+    let (dir, prog) = fake("closed");
+    let (cb, rx) = collector();
+    let h = start_agy(&prog, cb);
+    let pid = wait_for_pid_file(dir.path(), "agy.pid");
+    steps_until(&rx, &LoginStep::NeedCode);
+    std::thread::sleep(Duration::from_millis(300)); // let the driver reach wait()
+    let (done_tx, done_rx) = channel();
+    std::thread::spawn(move || {
+        h.cancel();
+        let _ = done_tx.send(());
+    });
+    assert!(done_rx.recv_timeout(Duration::from_secs(1)).is_ok(), "cancel blocked on the running agy");
+    assert_eq!(steps_until_done(&rx, None, None), [LoginStep::Cancelled]);
+    assert!(gone_within_1s(&pid), "agy still running");
 }
 
 #[test]
