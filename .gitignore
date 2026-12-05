@@ -1,16 +1,9 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
 models/
 .superpowers/
 target/
 ui/node_modules/
 ui/dist/
 crates/kilavuz-app/gen/schemas/
+
+# Local design notes, plans and brand work (not shipped)
+docs/

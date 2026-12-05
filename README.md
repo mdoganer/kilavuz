@@ -1,76 +1,122 @@
-# Game Assistant
+# Kılavuz
 
-A background voice assistant for games. Press a hotkey and ask a question out loud. It takes one
-screenshot, transcribes your question on this machine, sends both to **Claude Code** (your
-subscription, no API key), and reads the answer aloud.
+A voice assistant for games. Press a hotkey and ask a question out loud. Kılavuz takes one
+screenshot, transcribes your question on your computer, sends both to an AI CLI you already use
+(Claude Code, Antigravity or OpenCode, on your own subscription, no API key), and reads the
+answer aloud in Turkish or English.
 
 Nothing runs between questions: no screen streaming and no per-minute cost.
 
-## Anti-cheat safety
-It runs as a separate user process. It never injects into the game, reads game memory, adds an
-overlay, or sends input. Screenshots come from the KDE compositor (Spectacle), the same way
-OBS or Discord capture the screen. Check each game's rules on outside help in competitive play.
+## Install
 
-## Setup
-```sh
-uv sync
-uv run python -m piper.download_voices --download-dir models en_US-lessac-medium
-.venv/bin/game-assistant install      # systemd user service, starts with your desktop
-```
-Then bind the hotkey: **System Settings → Keyboard → Shortcuts → Add New → Application →
-"Game Assistant: Talk"**, and pick a key.
+Download the latest version from the [Releases](../../releases/latest) page.
+
+### Windows
+1. Download the `-setup.exe` installer (or the `.msi`).
+2. Run it. If Windows SmartScreen warns about an unknown publisher, choose
+   **More info → Run anyway**.
+3. Start **Kılavuz** from the Start menu. It runs in the system tray.
+
+### Linux
+Pick the package for your distribution:
+
+- **Debian / Ubuntu and derivatives** (`.deb`):
+  ```sh
+  sudo apt install ./Kılavuz_*_amd64.deb
+  ```
+- **Fedora / openSUSE and derivatives** (`.rpm`):
+  ```sh
+  sudo dnf install ./Kılavuz-*.x86_64.rpm
+  ```
+- **Any distribution** (`.AppImage`):
+  ```sh
+  chmod +x Kılavuz_*_amd64.AppImage
+  ./Kılavuz_*_amd64.AppImage
+  ```
+
+The tray icon needs the AppIndicator library. Most desktops already have it. If the icon doesn't
+appear, install `libayatana-appindicator` (on Debian/Ubuntu the package is
+`libayatana-appindicator3-1`).
+
+### Connect an AI
+Kılavuz uses an AI CLI you install and sign in to yourself. Install at least one:
+
+- [Claude Code](https://code.claude.com/docs/en/setup)
+- [Antigravity CLI](https://antigravity.google/download)
+- [OpenCode](https://opencode.ai/docs/)
+
+On first start Kılavuz shows a **Connect an AI** screen to sign in and run a test question. It
+then downloads its speech models (about 530 MB, one time only). You can add or switch providers
+later under **Settings → Providers**.
 
 ## Use
-- **Hotkey**: beep, then ask. It sends when you stop talking, or when you press the key again.
-  Press the key while it is talking to cut it off.
-- `game-assistant game "Elden Ring"`: tell it which game you're playing.
-- `game-assistant ask "what does this item do?"`: ask by typing instead of speaking.
-- `game-assistant reset | stop | status`
-- Logs: `journalctl --user -u game-assistant -f`
+- **Hotkey**: Ctrl+Shift+G by default. Hold it and ask, or change it to press-to-toggle in
+  settings. Press it while Kılavuz is speaking to cut it off.
+- **Tray icon**: its colour shows the state: idle, listening, thinking, speaking or error.
+- **Answer popup**: the answer appears in a small window in a screen corner, or as a
+  notification.
+- **Model chip**: picks which connected provider answers.
+- **History**: your questions and answers are kept as text only (no screenshots), on your
+  computer.
+- **Usage**: settings shows usage and limits for each provider.
 
-## Config
-`~/.config/game-assistant/config.toml`. Settings include the model (`haiku` / `sonnet` / `opus`),
-follow-up memory, whisper model/language, voice, and capture mode. `backend = "command"` runs
-another harness CLI instead: `command_template = ["some-cli", "-p", "@{image} {prompt}"]`.
-Run `systemctl --user restart game-assistant` after editing.
+Settings are stored in:
+- Windows: `%APPDATA%\kilavuz\config\settings.json`
+- Linux: `~/.config/kilavuz/settings.json`
 
-## Pipeline
-hotkey → `toggle` over a Unix socket → Spectacle screenshot + mic recording (stops on silence)
-→ faster-whisper (local) → one persistent `claude -p --input-format stream-json` session
-(no tools, no MCP, no saved history) → Piper TTS (local) + desktop notification.
+### Linux notes
+- On Wayland the desktop asks you to approve the global shortcut the first time.
+- If the popup steals focus or appears in the wrong place on Wayland, start Kılavuz with
+  `GDK_BACKEND=x11` (this needs XWayland).
 
-## Kılavuz Rust core (in progress)
+## Privacy and anti-cheat safety
+- Speech-to-text (Whisper) and text-to-speech (Piper) run on your computer. Only the screenshot
+  and the text of your question go to the AI provider you chose.
+- Screenshots stay in memory and are never saved to disk.
+- Kılavuz is a separate program. It never injects into the game, reads game memory, draws over
+  the game or sends input. It captures the screen the same way streaming and chat apps do.
+  Check each game's rules about outside help in competitive play.
 
-The cross-platform rewrite lives in `crates/kilavuz-core` (design: `docs/superpowers/specs/2026-12-03-desktop-app-design.md`).
-Until the desktop app exists, `kilavuz-cli` runs the whole loop from a terminal:
+## How it works
+hotkey → screenshot + microphone recording that stops when you stop talking → speech-to-text →
+the AI CLI, in one persistent session → text-to-speech + answer popup.
 
-```sh
-cargo build --release
-./target/release/kilavuz-cli doctor          # microphones, models, Claude Code status
-./target/release/kilavuz-cli models          # download speech models (~530 MB, checksummed)
-./target/release/kilavuz-cli say "Merhaba!"  # Turkish or English voice, picked automatically
-./target/release/kilavuz-cli listen          # record one question and print it
-./target/release/kilavuz-cli ask "Ekranda ne var?"   # typed question about the screen
-./target/release/kilavuz-cli run             # Enter = talk / send / stop, q = quit
-```
+## Build from source
 
-AI: install the tool you want, then connect it in the app (first run shows a "Connect an AI" screen; later, Providers in settings): Claude Code (https://code.claude.com/docs/en/setup), Antigravity CLI (https://antigravity.google/download) or OpenCode (https://opencode.ai/docs/). Gemini CLI is no longer available to individual accounts. The model chip in the app picks which one answers (`"harness"` in the settings file).
-
-Settings: `~/.config/kilavuz/settings.json` (Linux) or `%APPDATA%\kilavuz\config\settings.json` (Windows).
-Tests: `cargo test --workspace`; with models downloaded, `cargo test --workspace -- --include-ignored`.
-
-## Kılavuz desktop app (in progress)
-
-`crates/kilavuz-app` (Tauri 2) with the web UI in `ui/`: a tray icon that changes colour by state, a global hotkey (default Ctrl+Shift+G; hold to talk, or toggle), a main window with a simple settings view in Turkish and English, and an answer popup.
+Requirements: Rust (the version is pinned in `rust-toolchain.toml`) and Node.js. On Linux you also
+need the development packages for ALSA, XCB, XRandR, D-Bus, PipeWire, GBM, EGL and Wayland, plus
+`clang` and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 cd ui
 npm install
 npm run tauri dev        # development build with live reload
+npm run tauri build      # installers in target/release/bundle/
 ```
 
-On Linux the tray needs `libayatana-appindicator` (Arch: `sudo pacman -S libayatana-appindicator`; Debian/Ubuntu: `sudo apt install libayatana-appindicator3-1`).
+### Terminal front end
+`kilavuz-cli` runs the whole loop without the desktop app:
 
-Linux Wayland notes:
-- The hotkey uses the desktop's GlobalShortcuts portal. On first start KDE asks you to approve the shortcut. To find the app, the portal needs `~/.local/share/applications/app.kilavuz.desktop.desktop`, which Kılavuz writes itself.
-- With XWayland available, Kılavuz runs its windows under X11 (`GDK_BACKEND=x11`), so the popup can sit in a corner without taking focus. Set `GDK_BACKEND` yourself to override this.
+```sh
+cargo build --release
+./target/release/kilavuz-cli doctor                # microphones, models, AI CLI status
+./target/release/kilavuz-cli models                # download the speech models
+./target/release/kilavuz-cli say "Merhaba!"        # Turkish or English voice, picked automatically
+./target/release/kilavuz-cli listen                # record one question and print it
+./target/release/kilavuz-cli ask "Ekranda ne var?" # typed question about the screen
+./target/release/kilavuz-cli run                   # Enter = talk / send / stop, q = quit
+```
+
+### Tests
+```sh
+cargo test --workspace                         # Rust; tests that need models are skipped
+cargo test --workspace -- --include-ignored    # also run those, once the models are downloaded
+cd ui && npm test                              # UI tests (Vitest)
+```
+
+### Repository layout
+```
+crates/kilavuz-core/   the engine: audio, capture, speech, AI CLI harnesses, settings, kilavuz-cli
+crates/kilavuz-app/    the Tauri 2 desktop app: tray, global hotkey, popup, history, providers
+ui/                    the app's web UI (React, Vite, TypeScript, Tailwind), Turkish and English
+```
