@@ -178,5 +178,8 @@
   "usage.tokens": "{input} giriş · {output} çıkış",
   "usage.by_model": "Modele göre, son 7 gün",
   "usage.none": "Henüz soru yok.",
-  "usage.no_limits_yet": "Henüz limit bilgisi yok: bir sonraki sorundan sonra görünür."
+  "usage.no_limits_yet": "Henüz limit bilgisi yok: bir sonraki sorundan sonra görünür.",
+  "settings.hotkey_change": "Sistem ayarlarında değiştir",
+  "settings.hotkey_none": "Tuş atanmadı",
+  "settings.row.hotkey.desc_system": "Bu kısayolu masaüstün yönetiyor: tuşu onun ayarlarından seç."
 }

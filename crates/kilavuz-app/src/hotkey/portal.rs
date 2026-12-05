@@ -5,34 +5,52 @@
 //! `app.kilavuz.desktop` first. That needs a desktop file whose `Exec` exists (spike, Plan 2 Task 1).
 
 use super::{report, Accel, HotkeyBackend, HotkeyStatus, OnHotkey};
-use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
+use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, ConfigureShortcutsOptions, GlobalShortcuts, NewShortcut};
 use ashpd::desktop::CreateSessionOptions;
 use futures_util::StreamExt;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
-use tokio::sync::{oneshot, OnceCell};
+use tokio::sync::{mpsc, OnceCell};
 
 pub const APP_ID: &str = "app.kilavuz.desktop";
 const SHORTCUT_ID: &str = "talk";
+/// Shown when the desktop holds the shortcut but no key is set for it.
+pub const NO_KEY: &str = "no key assigned in system settings";
+
+enum Cmd {
+    /// Open the desktop's own dialog for choosing the key.
+    Configure,
+}
+
+/// The status for the key the desktop reports (`""` or `"none"`: no key set).
+pub fn portal_status(accel: &Accel, trigger: &str) -> HotkeyStatus {
+    let t = trigger.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("none") {
+        HotkeyStatus { active: false, backend: "portal", accel: accel.display(), error: Some(NO_KEY.into()) }
+    } else {
+        HotkeyStatus { active: true, backend: "portal", accel: t.to_string(), error: None }
+    }
+}
 
 static REGISTERED: OnceCell<Result<(), String>> = OnceCell::const_new();
 
 pub struct PortalBackend {
     app: AppHandle,
-    stop: Option<oneshot::Sender<()>>,
+    /// To the running session; dropping it ends the session.
+    cmds: Option<mpsc::UnboundedSender<Cmd>>,
 }
 
 impl PortalBackend {
     pub fn new(app: AppHandle) -> PortalBackend {
-        PortalBackend { app, stop: None }
+        PortalBackend { app, cmds: None }
     }
 }
 
 impl HotkeyBackend for PortalBackend {
     /// Returns at once; approval and failures arrive later as `hotkey` events.
     fn bind(&mut self, accel: &Accel, on_event: OnHotkey) -> Result<(), String> {
-        let (tx, rx) = oneshot::channel();
-        self.stop = Some(tx);
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.cmds = Some(tx);
         let (app, accel) = (self.app.clone(), accel.clone());
         tauri::async_runtime::spawn(async move {
             if let Err(e) = run(&app, &accel, on_event, rx).await {
@@ -43,9 +61,12 @@ impl HotkeyBackend for PortalBackend {
     }
 
     fn unbind(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
+        self.cmds = None;
+    }
+
+    fn configure(&mut self) -> Result<(), String> {
+        let cmds = self.cmds.as_ref().ok_or("the hotkey is paused")?;
+        cmds.send(Cmd::Configure).map_err(|_| "the shortcut session has ended".to_string())
     }
 
     fn name(&self) -> &'static str {
@@ -53,7 +74,7 @@ impl HotkeyBackend for PortalBackend {
     }
 }
 
-async fn run(app: &AppHandle, accel: &Accel, on_event: OnHotkey, mut stop: oneshot::Receiver<()>) -> Result<(), String> {
+async fn run(app: &AppHandle, accel: &Accel, on_event: OnHotkey, mut cmds: mpsc::UnboundedReceiver<Cmd>) -> Result<(), String> {
     let registered = REGISTERED
         .get_or_init(|| async {
             ensure_desktop_entry().map_err(|e| format!("desktop entry: {e}"))?;
@@ -69,20 +90,29 @@ async fn run(app: &AppHandle, accel: &Accel, on_event: OnHotkey, mut stop: onesh
     let session = gs.create_session(CreateSessionOptions::default()).await.map_err(err)?;
     let shortcut = NewShortcut::new(SHORTCUT_ID, "Talk to Kılavuz").preferred_trigger(accel.to_portal_trigger().as_str());
     let bound = gs.bind_shortcuts(&session, &[shortcut], None, BindShortcutsOptions::default()).await.map_err(err)?.response().map_err(err)?;
+    // The desktop keeps the key the user chose there; a preferred trigger only counts the first time.
     let trigger = bound.shortcuts().iter().find(|s| s.id() == SHORTCUT_ID).map(|s| s.trigger_description().to_string()).unwrap_or_default();
-    let status = if trigger.is_empty() {
-        HotkeyStatus { active: false, backend: "portal", accel: accel.display(), error: Some("no key assigned in system settings".into()) }
-    } else {
-        HotkeyStatus { active: true, backend: "portal", accel: trigger, error: None }
-    };
-    report(app, status);
+    report(app, portal_status(accel, &trigger));
     let mut act = gs.receive_activated().await.map_err(err)?;
     let mut deact = gs.receive_deactivated().await.map_err(err)?;
+    let mut changed = gs.receive_shortcuts_changed().await.map_err(err)?;
     loop {
         tokio::select! {
             Some(a) = act.next() => if a.shortcut_id() == SHORTCUT_ID { on_event(true) },
             Some(d) = deact.next() => if d.shortcut_id() == SHORTCUT_ID { on_event(false) },
-            _ = &mut stop => break,
+            Some(c) = changed.next() => {
+                if let Some(s) = c.shortcuts().iter().find(|s| s.id() == SHORTCUT_ID) {
+                    report(app, portal_status(accel, s.trigger_description()));
+                }
+            }
+            cmd = cmds.recv() => match cmd {
+                Some(Cmd::Configure) => {
+                    if let Err(e) = gs.configure_shortcuts(&session, None, ConfigureShortcutsOptions::default()).await {
+                        report(app, HotkeyStatus { active: false, backend: "portal", accel: accel.display(), error: Some(format!("could not open system settings: {e}")) });
+                    }
+                }
+                None => break,
+            },
             else => break,
         }
     }
@@ -120,4 +150,25 @@ fn desktop_entry(exe: &Path) -> String {
         "[Desktop Entry]\nType=Application\nName=Kılavuz\nComment=Voice assistant for games\nExec={}\nIcon=audio-input-microphone\nCategories=Utility;\nNoDisplay=true\n",
         exe.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assigned_key_is_active() {
+        let a = crate::hotkey::parse_accelerator("Ctrl+Shift+8").unwrap();
+        assert_eq!(portal_status(&a, "Ctrl+Shift+G"), HotkeyStatus { active: true, backend: "portal", accel: "Ctrl+Shift+G".into(), error: None });
+    }
+
+    #[test]
+    fn no_key_asks_to_set_one() {
+        let a = crate::hotkey::parse_accelerator("Ctrl+Shift+8").unwrap();
+        for none in ["", "none", "  "] {
+            let st = portal_status(&a, none);
+            assert!(!st.active);
+            assert_eq!(st.error.as_deref(), Some(NO_KEY));
+        }
+    }
 }

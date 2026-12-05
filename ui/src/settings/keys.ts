@@ -23,3 +23,9 @@ export function serialize<A extends unknown[], R>(f: (...a: A) => Promise<R>): (
     return run;
   };
 }
+
+/** On Wayland the desktop (KDE, GNOME) owns the hotkey: it is chosen in its own dialog, and a key
+ *  typed into Kılavuz would be ignored there. */
+export function keySetBySystem(status: { backend: string }): boolean {
+  return status.backend === "portal";
+}

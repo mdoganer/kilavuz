@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hotkeyKey, serialize } from "./keys";
+import { hotkeyKey, keySetBySystem, serialize } from "./keys";
 
 const k = (key: string, mods: Partial<{ shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }> = {}) => ({
   key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods,
@@ -35,5 +35,16 @@ describe("serialize", () => {
     });
     await expect(run(true)).rejects.toThrow("x");
     await expect(run(false)).resolves.toBe("ok");
+  });
+});
+
+describe("keySetBySystem", () => {
+  const st = (backend: string) => ({ active: true, backend, accel: "Ctrl+Shift+G", error: null });
+  it("is true for the Wayland shortcut portal, where the desktop owns the key", () => {
+    expect(keySetBySystem(st("portal"))).toBe(true);
+  });
+  it("is false where Kılavuz sets the key itself", () => {
+    expect(keySetBySystem(st("plugin"))).toBe(false);
+    expect(keySetBySystem(st("none"))).toBe(false);
   });
 });

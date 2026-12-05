@@ -238,6 +238,12 @@ pub fn validate_hotkey(hotkey: String) -> Result<String, String> {
     crate::hotkey::parse_accelerator(&hotkey).map(|a| a.display())
 }
 
+/// Opens the desktop's own dialog for choosing the hotkey (Wayland: KDE, GNOME).
+#[tauri::command]
+pub fn configure_hotkey(app: AppHandle) -> Result<(), String> {
+    crate::hotkey::configure(&app)
+}
+
 /// The local question history, newest first (empty if it is unavailable).
 #[tauri::command]
 pub fn list_history(state: St) -> Vec<crate::history::Entry> {

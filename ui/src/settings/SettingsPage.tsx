@@ -17,7 +17,7 @@ function Rows({ rows, ctx }: { rows: RowDef[]; ctx: RowCtx }) {
   return (
     <SettingCard>
       {rows.map((r) => (
-        <SettingRow key={r.id} id={r.id} title={rowTitle(r.id)} desc={rowDesc(r.id)} control={r.render(ctx)} wide={r.wide} />
+        <SettingRow key={r.id} id={r.id} title={rowTitle(r.id)} desc={r.desc ? r.desc(ctx) : rowDesc(r.id)} control={r.render(ctx)} wide={r.wide} />
       ))}
     </SettingCard>
   );
