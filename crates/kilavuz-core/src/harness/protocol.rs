@@ -1,16 +1,9 @@
 //! Claude Code's stream-json protocol: one JSON object per line each way.
 
+pub use super::session::Event;
 use super::UsageWindow;
 use base64::Engine;
 use serde_json::json;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    Result { text: String, is_error: bool },
-    /// `rate_limit_event`: the subscription's limit windows (5-hour, weekly…).
-    RateLimit(Vec<UsageWindow>),
-    Other,
-}
 
 /// One user turn (screenshot + question) as a single JSON line, without the newline.
 pub fn user_message(image_jpeg: &[u8], question: &str) -> String {

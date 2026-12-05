@@ -4,7 +4,7 @@ use crate::events::{emit, UiEvent};
 use crate::hotkey::HotkeyStatus;
 use crate::state::{harness_for, AppState, Readiness};
 use kilavuz_core::error::UserError;
-use kilavuz_core::harness::{process, HarnessStatus, ModelChoice, Usage};
+use kilavuz_core::harness::{antigravity, claude, process, HarnessStatus, ModelChoice, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, State};
@@ -26,8 +26,11 @@ pub struct StatusDto {
     pub ui_lang: Lang,
     pub models: Vec<ModelChoice>,
     pub usage: Option<Usage>,
-    /// A `gemini` command is on PATH or in the usual install folders.
-    pub gemini_installed: bool,
+    /// An `agy` (Antigravity CLI) command is on PATH or in the usual install folders.
+    pub antigravity_installed: bool,
+    /// Each provider's models, for the picker; `models` is the chosen harness's.
+    pub claude_models: Vec<ModelChoice>,
+    pub antigravity_models: Vec<ModelChoice>,
 }
 
 #[tauri::command]
@@ -69,7 +72,9 @@ pub fn get_status(state: St) -> StatusDto {
         ui_lang: st.ui_lang(),
         models: harness_for(&st.settings).models(),
         usage: st.usage.clone(),
-        gemini_installed: process::resolve_program("gemini", &process::default_extra_dirs()).is_some(),
+        antigravity_installed: process::resolve_program("agy", &process::default_extra_dirs()).is_some(),
+        claude_models: claude::model_choices(),
+        antigravity_models: antigravity::model_choices(),
     }
 }
 

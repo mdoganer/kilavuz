@@ -31,7 +31,7 @@ Then bind the hotkey: **System Settings → Keyboard → Shortcuts → Add New �
 ## Config
 `~/.config/game-assistant/config.toml`. Settings include the model (`haiku` / `sonnet` / `opus`),
 follow-up memory, whisper model/language, voice, and capture mode. `backend = "command"` runs
-another harness CLI instead, e.g. Gemini CLI: `command_template = ["gemini", "-p", "@{image} {prompt}"]`.
+another harness CLI instead: `command_template = ["some-cli", "-p", "@{image} {prompt}"]`.
 Run `systemctl --user restart game-assistant` after editing.
 
 ## Pipeline
@@ -53,6 +53,9 @@ cargo build --release
 ./target/release/kilavuz-cli ask "Ekranda ne var?"   # typed question about the screen
 ./target/release/kilavuz-cli run             # Enter = talk / send / stop, q = quit
 ```
+
+AI: Claude Code (`"harness": "claude_code"`) or Antigravity CLI (`"harness": "antigravity"`, run `agy`
+once to sign in; Gemini CLI is no longer available to individual accounts), picked from the model chip in the app.
 
 Settings: `~/.config/kilavuz/settings.json` (Linux) or `%APPDATA%\kilavuz\config\settings.json` (Windows).
 Tests: `cargo test --workspace`; with models downloaded, `cargo test --workspace -- --include-ignored`.

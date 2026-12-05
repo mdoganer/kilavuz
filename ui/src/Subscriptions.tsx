@@ -111,9 +111,43 @@ export function UsageRing({ status }: { status: api.StatusDto }) {
   );
 }
 
-type Provider = "claude" | "gemini";
+type Provider = "claude_code" | "antigravity";
 
-/** Top-right chip: provider and model. The panel has a provider rail and that provider's models. */
+const PROVIDERS: { id: Provider; label: string; icon: typeof AsteriskIcon; models: (s: api.StatusDto) => api.ModelChoice[]; setting: "claude_model" | "antigravity_model" }[] = [
+  { id: "claude_code", label: "Claude", icon: AsteriskIcon, models: (s) => s.claude_models, setting: "claude_model" },
+  { id: "antigravity", label: "Antigravity", icon: SparklesIcon, models: (s) => s.antigravity_models, setting: "antigravity_model" },
+];
+
+function ModelList({ models, selected, onPick }: { models: api.ModelChoice[]; selected: string | null; onPick: (id: string) => void }) {
+  return (
+    <div className="mt-2 flex flex-col">
+      {models.map((m) => {
+        const on = m.id === selected;
+        return (
+          <button
+            key={m.id}
+            type="button"
+            onClick={() => onPick(m.id)}
+            className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40"
+          >
+            <span
+              className={cn(
+                "grid size-4 shrink-0 place-items-center rounded-full border",
+                on ? "border-transparent bg-foreground text-background" : "border-muted-foreground/50",
+              )}
+            >
+              {on && <CheckIcon className="size-3" strokeWidth={3} />}
+            </span>
+            {m.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Top-right chip: provider and model. The panel has a provider rail and that provider's models;
+ *  picking a model switches to its provider. */
 export function ModelPicker({
   settings,
   status,
@@ -121,29 +155,30 @@ export function ModelPicker({
 }: {
   settings: api.Settings;
   status: api.StatusDto;
-  onModel: (id: string) => void;
+  onModel: (harness: Provider, id: string) => void;
 }) {
-  const [provider, setProvider] = useState<Provider>("claude");
-  const model = status.models.find((m) => m.id === settings.claude_model)?.label ?? settings.claude_model;
-  const rail: { id: Provider; label: string; icon: typeof AsteriskIcon }[] = [
-    { id: "claude", label: "Claude", icon: AsteriskIcon },
-    { id: "gemini", label: "Gemini", icon: SparklesIcon },
-  ];
+  const active = PROVIDERS.find((p) => p.id === settings.harness);
+  const [provider, setProvider] = useState<Provider>(active?.id ?? "claude_code");
+  const shown = PROVIDERS.find((p) => p.id === provider)!;
+  const inUse = settings.harness === provider;
+  const chipModel = active ? (active.models(status).find((m) => m.id === settings[active.setting])?.label ?? settings[active.setting]) : t("ai.command");
+  const ChipIcon = active?.icon ?? AsteriskIcon;
+  const ember = (id: Provider) => id === "claude_code" && "text-[var(--ember-orange)]";
 
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => open && active && setProvider(active.id)}>
       <PopoverTrigger
         aria-label={t("subs.title")}
         className="flex items-center gap-1.5 rounded-lg bg-secondary py-1 pr-2 pl-2 text-xs transition-colors outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40"
       >
-        <AsteriskIcon className="size-3.5 text-[var(--ember-orange)]" strokeWidth={2.5} />
-        <span className="font-medium">Claude</span>
-        <span className="text-muted-foreground">· {model}</span>
+        <ChipIcon className={cn("size-3.5", active && ember(active.id))} strokeWidth={2.5} />
+        {active && <span className="font-medium">{active.label}</span>}
+        <span className="text-muted-foreground">{active ? "· " : ""}{chipModel}</span>
         <ChevronDownIcon className="size-3.5 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 flex-row gap-0 p-0">
         <nav className="flex flex-col gap-1 border-r p-1.5">
-          {rail.map((r) => (
+          {PROVIDERS.map((r) => (
             <button
               key={r.id}
               type="button"
@@ -155,51 +190,27 @@ export function ModelPicker({
                 provider === r.id && "bg-accent text-foreground",
               )}
             >
-              <r.icon className={cn("size-4.5", r.id === "claude" && provider === r.id && "text-[var(--ember-orange)]")} />
+              <r.icon className={cn("size-4.5", provider === r.id && ember(r.id))} />
             </button>
           ))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col gap-1 p-3">
-          {provider === "claude" ? (
-            <>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">Claude</span>
-                {settings.harness === "claude_code" && (
-                  <span className="rounded-full bg-[var(--ember-orange)]/15 px-2 py-0.5 text-[0.7rem] text-[var(--ember-orange)]">{t("subs.in_use")}</span>
-                )}
-              </div>
-              <span className="truncate text-xs text-muted-foreground">{status.harness?.version ?? "Claude Code"}</span>
-              <div className="mt-2 flex flex-col">
-                {status.models.map((m) => {
-                  const on = m.id === settings.claude_model;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onModel(m.id)}
-                      className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40"
-                    >
-                      <span
-                        className={cn(
-                          "grid size-4 shrink-0 place-items-center rounded-full border",
-                          on ? "border-transparent bg-foreground text-background" : "border-muted-foreground/50",
-                        )}
-                      >
-                        {on && <CheckIcon className="size-3" strokeWidth={3} />}
-                      </span>
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium">{shown.label}</span>
+            {inUse && <span className="rounded-full bg-[var(--ember-orange)]/15 px-2 py-0.5 text-[0.7rem] text-[var(--ember-orange)]">{t("subs.in_use")}</span>}
+            {provider === "antigravity" && !status.antigravity_installed && <span className="text-xs text-muted-foreground">· {t("subs.not_installed")}</span>}
+          </div>
+          {provider === "antigravity" && !status.antigravity_installed ? (
+            <p className="text-xs text-muted-foreground">{t("subs.antigravity_hint")}</p>
           ) : (
             <>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">Gemini</span>
-                {!status.gemini_installed && <span className="text-xs text-muted-foreground">· {t("subs.not_installed")}</span>}
-              </div>
-              <p className="text-xs text-muted-foreground">{t(status.gemini_installed ? "subs.gemini_ready" : "subs.gemini_hint")}</p>
+              <span className="truncate text-xs text-muted-foreground">
+                {(inUse && status.harness?.version) || (provider === "antigravity" ? "Antigravity CLI" : "Claude Code")}
+              </span>
+              {provider === "antigravity" && inUse && status.harness?.signed_in === false && (
+                <p className="text-xs text-muted-foreground">{t("subs.antigravity_signin")}</p>
+              )}
+              <ModelList models={shown.models(status)} selected={inUse ? settings[shown.setting] : null} onPick={(id) => onModel(provider, id)} />
             </>
           )}
         </div>

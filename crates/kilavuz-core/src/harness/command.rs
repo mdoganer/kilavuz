@@ -1,13 +1,11 @@
 //! Developer mode: any CLI as a harness, one process per question.
 
-use super::process::{command, default_extra_dirs, resolve_program};
+use super::process::{command, default_extra_dirs, resolve_program, run_capture, tail};
 use super::{Harness, HarnessError, HarnessStatus, ModelChoice};
 use crate::prompt::{system_prompt, PromptContext};
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static SHOT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -47,42 +45,14 @@ impl CommandHarness {
         let program = self.program().ok_or(HarnessError::NotInstalled)?;
         let prompt = full_prompt(&self.ctx, question);
         let args = expand(&self.template, image, &prompt);
-        let mut child = command(&program)
-            .args(&args[1..])
-            .current_dir(image.parent().unwrap_or(Path::new(".")))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| HarnessError::Failed(e.to_string()))?;
-        let read = |mut r: Box<dyn Read + Send>| {
-            std::thread::spawn(move || {
-                let mut s = String::new();
-                let _ = r.read_to_string(&mut s);
-                s
-            })
-        };
-        let out = read(Box::new(child.stdout.take().expect("piped")));
-        let err = read(Box::new(child.stderr.take().expect("piped")));
-        let start = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(st)) => break st,
-                Ok(None) if start.elapsed() < self.timeout => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(HarnessError::Timeout);
-                }
-            }
-        };
-        let stdout = out.join().unwrap_or_default();
-        let stderr = err.join().unwrap_or_default();
-        if status.success() {
-            Ok(stdout.trim().to_string())
+        let mut cmd = command(&program);
+        cmd.args(&args[1..]).current_dir(image.parent().unwrap_or(Path::new(".")));
+        let out = run_capture(cmd, self.timeout)?;
+        if out.success {
+            Ok(out.stdout.trim().to_string())
         } else {
-            let tail: String = stderr.trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
-            Err(HarnessError::Failed(if tail.is_empty() { format!("{} failed", self.template[0]) } else { tail }))
+            let t = tail(&out.stderr, 300);
+            Err(HarnessError::Failed(if t.is_empty() { format!("{} failed", self.template[0]) } else { t }))
         }
     }
 }

@@ -6,6 +6,7 @@ use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
 use kilavuz_core::capture::ScreenCapturer;
 use kilavuz_core::harness::claude::ClaudeCode;
 use kilavuz_core::harness::command::CommandHarness;
+use kilavuz_core::harness::antigravity::AntigravityCli;
 use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
@@ -49,6 +50,7 @@ pub fn needs_rebuild(old: &Settings, new: &Settings) -> Rebuild {
         || old.command_template != new.command_template
         || old.history_turns != new.history_turns;
     let harness = old.claude_model != new.claude_model
+        || old.antigravity_model != new.antigravity_model
         || old.game != new.game
         || old.notes != new.notes
         || old.prompt_base != new.prompt_base
@@ -113,6 +115,7 @@ fn talk_mode(s: &Settings) -> TalkMode {
 pub fn harness_for(s: &Settings) -> Box<dyn Harness> {
     match s.harness {
         HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
+        HarnessKind::Antigravity => Box::new(AntigravityCli::new(None, s.antigravity_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
         HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), HARNESS_TIMEOUT, prompt_ctx(s))),
     }
 }
@@ -207,10 +210,7 @@ impl AppState {
     /// Saves an answered question to the local history, if the user keeps one.
     pub fn record_answer(&self, question: &str, answer: &str) {
         let (Some(h), true) = (&self.history, self.settings.keep_history) else { return };
-        let model = match self.settings.harness {
-            HarnessKind::ClaudeCode => self.settings.claude_model.clone(),
-            HarnessKind::Command => "command".to_string(),
-        };
+        let model = self.settings.active_model().to_string();
         if let Err(e) = h.add(crate::history::now(), &self.settings.game, question, answer, &model) {
             eprintln!("kilavuz: could not save history: {e}");
         }
@@ -251,7 +251,7 @@ impl AppState {
             Rebuild::None => {}
             Rebuild::Harness => {
                 if let Some(o) = &self.orchestrator {
-                    let (model, ctx) = (self.settings.claude_model.clone(), prompt_ctx(&self.settings));
+                    let (model, ctx) = (self.settings.active_model().to_string(), prompt_ctx(&self.settings));
                     o.configure_harness(move |h| {
                         h.set_model(&model);
                         h.set_context(ctx);
@@ -387,6 +387,12 @@ mod tests {
         let mut b = a.clone();
         b.claude_model = "sonnet".into();
         assert_eq!(needs_rebuild(&a, &b), Rebuild::Harness);
+        let mut b = a.clone();
+        b.antigravity_model = "gemini-4-neon-low".into();
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Harness);
+        let mut b = a.clone();
+        b.harness = HarnessKind::Antigravity;
+        assert_eq!(needs_rebuild(&a, &b), Rebuild::Full);
         let mut b = a.clone();
         b.game = "X".into();
         assert_eq!(needs_rebuild(&a, &b), Rebuild::Harness);

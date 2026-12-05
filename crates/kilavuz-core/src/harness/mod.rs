@@ -1,5 +1,7 @@
 //! AI harnesses: CLIs the user installed and signed in to, driven headlessly.
 pub mod claude;
+pub mod antigravity;
+pub mod session;
 pub mod process;
 pub mod protocol;
 

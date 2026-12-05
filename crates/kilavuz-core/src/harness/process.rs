@@ -92,6 +92,53 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<String> {
     }
 }
 
+/// What a finished command printed.
+pub struct Output {
+    pub success: bool,
+    /// Exit code, if the process exited normally.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs `cmd` (stdin closed) to completion, collecting stdout and stderr; kills it after `timeout`.
+pub fn run_capture(mut cmd: Command, timeout: Duration) -> Result<Output, super::HarnessError> {
+    use super::HarnessError;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => HarnessError::NotInstalled,
+        _ => HarnessError::Failed(e.to_string()),
+    })?;
+    let read = |mut r: Box<dyn std::io::Read + Send>| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = r.read_to_string(&mut s);
+            s
+        })
+    };
+    let out = read(Box::new(child.stdout.take().expect("piped")));
+    let err = read(Box::new(child.stderr.take().expect("piped")));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(HarnessError::Timeout);
+            }
+        }
+    };
+    Ok(Output { success: status.success(), code: status.code(), stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+}
+
+/// The last `max` characters of `text`, trimmed.
+pub fn tail(text: &str, max: usize) -> String {
+    let t = text.trim();
+    let skip = t.chars().count().saturating_sub(max);
+    t.chars().skip(skip).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

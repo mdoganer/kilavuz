@@ -51,9 +51,10 @@ function aiLine(status: api.StatusDto, s: api.Settings): string {
   const h = status.harness;
   if (!h) return t("ai.checking");
   if (s.harness === "command") return t("ai.command");
-  if (!h.installed) return t("ai.missing");
-  if (h.signed_in === false) return t("ai.signed_out");
-  return t("ai.ok", { name: "Claude Code", model: s.claude_model });
+  const name = s.harness === "antigravity" ? "Antigravity CLI" : "Claude Code";
+  if (!h.installed) return t("ai.missing", { name });
+  if (h.signed_in === false) return t("ai.signed_out", { name });
+  return t("ai.ok", { name, model: s.harness === "antigravity" ? s.antigravity_model : s.claude_model });
 }
 
 export function SettingsDrawer({
@@ -126,7 +127,11 @@ export function SettingsDrawer({
             <span className="truncate text-sm">{aiLine(status, settings)}</span>
           </Field>
           <Field label={t("settings.model")}>
-            <Choice value={draft.claude_model} items={status.models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("claude_model", v)} />
+            {draft.harness === "antigravity" ? (
+              <Choice value={draft.antigravity_model} items={status.antigravity_models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("antigravity_model", v)} />
+            ) : (
+              <Choice value={draft.claude_model} items={status.claude_models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("claude_model", v)} />
+            )}
           </Field>
 
           <Separator />

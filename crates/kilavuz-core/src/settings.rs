@@ -22,6 +22,9 @@ pub enum LanguagePref {
 pub enum HarnessKind {
     #[default]
     ClaudeCode,
+    /// Antigravity CLI (`agy`). Reads the old Gemini CLI setting too: Gemini CLI is gone for individual accounts.
+    #[serde(alias = "gemini")]
+    Antigravity,
     Command,
 }
 
@@ -61,6 +64,8 @@ pub struct Settings {
     pub notes: String,
     pub harness: HarnessKind,
     pub claude_model: String,
+    /// An `agy --model` id, used when `harness` is `antigravity`.
+    pub antigravity_model: String,
     pub history_turns: u32,
     pub command_template: Vec<String>,
     pub capture: CaptureMode,
@@ -95,6 +100,7 @@ impl Default for Settings {
             notes: String::new(),
             harness: HarnessKind::ClaudeCode,
             claude_model: "haiku".into(),
+            antigravity_model: crate::harness::antigravity::DEFAULT_MODEL.into(),
             history_turns: 4,
             command_template: Vec::new(),
             capture: CaptureMode::CursorMonitor,
@@ -130,6 +136,15 @@ impl Settings {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The model id the chosen harness uses (`command` for a custom command).
+    pub fn active_model(&self) -> &str {
+        match self.harness {
+            HarnessKind::ClaudeCode => &self.claude_model,
+            HarnessKind::Antigravity => &self.antigravity_model,
+            HarnessKind::Command => "command",
         }
     }
 
@@ -176,9 +191,30 @@ mod tests {
         let mut s = Settings::load(&p).unwrap();
         assert_eq!(s.game, "Elden Ring");
         assert_eq!(s.history_turns, 4);
+        assert_eq!(s.antigravity_model, "gemini-4-hydrogen-low");
         s.claude_model = "sonnet".into();
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p).unwrap().claude_model, "sonnet");
+    }
+    #[test]
+    fn antigravity_harness_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"harness":"antigravity","antigravity_model":"gemini-4-neon-low"}"#).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert_eq!(s.harness, HarnessKind::Antigravity);
+        assert_eq!(s.active_model(), "gemini-4-neon-low");
+        s.save(&p).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains(r#""harness": "antigravity""#));
+    }
+    #[test]
+    fn old_gemini_cli_setting_becomes_antigravity() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"harness":"gemini","gemini_model":"gemini-2.5-pro"}"#).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert_eq!(s.harness, HarnessKind::Antigravity);
+        assert_eq!(s.antigravity_model, "gemini-4-hydrogen-low");
     }
     #[test]
     fn models_dir_defaults_under_data_dir() {
