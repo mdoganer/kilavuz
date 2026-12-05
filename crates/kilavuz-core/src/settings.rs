@@ -1,6 +1,7 @@
 //! User settings, stored as versioned JSON.
 
 use crate::error::CoreError;
+use crate::harness::providers::ProviderId;
 use crate::lang::Lang;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -93,6 +94,8 @@ pub struct Settings {
     pub keep_history: bool,
     /// Most recent first, at most `RECENT_GAMES_MAX`.
     pub recent_games: Vec<String>,
+    /// Providers that passed a real test question: provider id -> unix seconds.
+    pub connected: BTreeMap<String, i64>,
 }
 
 impl Default for Settings {
@@ -127,6 +130,7 @@ impl Default for Settings {
             start_with_computer: false,
             keep_history: true,
             recent_games: Vec::new(),
+            connected: BTreeMap::new(),
         }
     }
 }
@@ -164,6 +168,25 @@ impl Settings {
         self.recent_games.retain(|g| g != game);
         self.recent_games.insert(0, game.to_string());
         self.recent_games.truncate(RECENT_GAMES_MAX);
+    }
+
+    /// Records that `id` passed a test question. The first provider to connect becomes the
+    /// active harness, unless a custom command is in use.
+    pub fn mark_connected(&mut self, id: ProviderId, now: i64) {
+        let first = self.connected.is_empty();
+        self.connected.insert(id.id().to_string(), now);
+        if first && self.harness != HarnessKind::Command {
+            self.harness = id.kind();
+        }
+    }
+
+    pub fn clear_connected(&mut self, id: ProviderId) {
+        self.connected.remove(id.id());
+    }
+
+    /// True when the first-run "Connect an AI" screen should show.
+    pub fn needs_connect(&self) -> bool {
+        self.connected.is_empty() && self.harness != HarnessKind::Command
     }
 
     /// Writes atomically: temp file in the same folder, then rename.
@@ -261,5 +284,49 @@ mod tests {
         s.remember_game("  C ");
         assert_eq!(s.recent_games[0], "C");
         assert_eq!(s.recent_games.len(), 8);
+    }
+    #[test]
+    fn first_connection_becomes_active() {
+        let mut s = Settings::default();
+        s.mark_connected(ProviderId::Antigravity, 10);
+        assert_eq!(s.harness, HarnessKind::Antigravity);
+        s.mark_connected(ProviderId::OpenCode, 20);
+        assert_eq!(s.harness, HarnessKind::Antigravity);
+        assert_eq!(s.connected["opencode"], 20);
+    }
+    #[test]
+    fn mark_connected_keeps_custom_command() {
+        let mut s = Settings { harness: HarnessKind::Command, ..Settings::default() };
+        s.mark_connected(ProviderId::ClaudeCode, 5);
+        assert_eq!(s.harness, HarnessKind::Command);
+        assert!(s.connected.contains_key("claude_code"));
+    }
+    #[test]
+    fn clear_removes_only_that_provider() {
+        let mut s = Settings::default();
+        s.mark_connected(ProviderId::ClaudeCode, 1);
+        s.mark_connected(ProviderId::OpenCode, 2);
+        s.clear_connected(ProviderId::ClaudeCode);
+        assert_eq!(s.connected.len(), 1);
+        assert!(s.connected.contains_key("opencode"));
+    }
+    #[test]
+    fn needs_connect_skips_custom_command() {
+        let mut s = Settings::default();
+        assert!(s.needs_connect());
+        s.harness = HarnessKind::Command;
+        assert!(!s.needs_connect());
+        s.harness = HarnessKind::ClaudeCode;
+        s.mark_connected(ProviderId::ClaudeCode, 1);
+        assert!(!s.needs_connect());
+    }
+    #[test]
+    fn connected_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        let mut s = Settings::default();
+        s.mark_connected(ProviderId::OpenCode, 42);
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).unwrap().connected["opencode"], 42);
     }
 }

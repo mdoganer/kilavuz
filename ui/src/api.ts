@@ -35,6 +35,7 @@ export interface Settings {
   start_with_computer: boolean;
   keep_history: boolean;
   recent_games: string[];
+  connected: Record<string, number>;
 }
 
 export type Harness = "claude_code" | "antigravity" | "opencode" | "command";
