@@ -82,7 +82,25 @@ export type UiEvent =
   | { kind: "harness"; status: HarnessStatus }
   | { kind: "readiness"; readiness: Readiness }
   | { kind: "settings"; settings: Settings }
-  | { kind: "usage"; usage: Usage };
+  | { kind: "usage"; usage: Usage }
+  | ({ kind: "provider"; id: ProviderId } & ProviderStep);
+
+export type ProviderId = "claude_code" | "antigravity" | "opencode";
+export type ProviderStep =
+  | { step: "waiting" | "need_code" | "signed_in" | "cancelled" | "testing" }
+  | { step: "url"; detail: string }
+  | { step: "failed"; detail: string }
+  | { step: "connected"; detail: string };
+export interface ProviderDto {
+  id: ProviderId;
+  name: string;
+  installed: boolean;
+  version: string | null;
+  signed_in: boolean | null;
+  /** Unix seconds of the last passed test; null if not connected. */
+  connected_at: number | null;
+  install_url: string;
+}
 
 export const getSettings = () => invoke<Settings>("get_settings");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
@@ -104,3 +122,13 @@ export function onEvent(cb: (e: UiEvent) => void): Promise<UnlistenFn> {
 export const listHistory = () => invoke<HistoryEntry[]>("list_history");
 export const deleteHistory = (id: number) => invoke<void>("delete_history", { id });
 export const clearHistory = () => invoke<void>("clear_history");
+
+export const providerStatuses = () => invoke<ProviderDto[]>("provider_statuses");
+/** Rejects with "not installed" or "not needed" (OpenCode). Progress comes as `provider` events. */
+export const providerSignIn = (id: ProviderId) => invoke<void>("provider_sign_in", { id });
+export const providerSubmitCode = (code: string) => invoke<void>("provider_submit_code", { code });
+export const providerCancel = () => invoke<void>("provider_cancel");
+export const providerTest = (id: ProviderId) => invoke<void>("provider_test", { id });
+export const providerUse = (id: ProviderId) => invoke<void>("provider_use", { id });
+/** Null if a terminal opened; otherwise the command for the user to copy. */
+export const opencodeConnectTerminal = () => invoke<string | null>("opencode_connect_terminal");

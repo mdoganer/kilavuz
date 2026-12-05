@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use kilavuz_app::state::Readiness;
-use kilavuz_app::{commands, events, hotkey, popup, start_hidden, state::AppState, tray, HIDDEN_FLAG};
+use kilavuz_app::{commands, events, hotkey, popup, providers, start_hidden, state::AppState, tray, HIDDEN_FLAG};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
 
@@ -13,6 +13,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::open_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![HIDDEN_FLAG])))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
@@ -30,6 +31,13 @@ fn main() {
             commands::delete_history,
             commands::clear_history,
             popup::hide_popup,
+            providers::provider_statuses,
+            providers::provider_sign_in,
+            providers::provider_submit_code,
+            providers::provider_cancel,
+            providers::provider_test,
+            providers::provider_use,
+            providers::opencode_connect_terminal,
         ])
         .on_window_event(|window, event| {
             // Closing the main window hides it to the tray; only tray → Quit exits.
@@ -45,6 +53,7 @@ fn main() {
             let handle = app.handle().clone();
             st.set_ui_emitter(Arc::new(move |e| events::emit(&handle, e)));
             app.manage(Mutex::new(st));
+            app.manage(providers::Logins::default());
             events::start_pump(app.handle().clone(), rx);
             commands::refresh_harness_status(app.handle());
             hotkey::init(app.handle());

@@ -6,6 +6,7 @@ pub mod hotkey;
 pub mod i18n;
 pub mod mics;
 pub mod popup;
+pub mod providers;
 pub mod state;
 pub mod tray;
 #[cfg(test)]
