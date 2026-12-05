@@ -4,6 +4,7 @@ use crate::events::UiEvent;
 use crate::hotkey::HotkeyStatus;
 use kilavuz_core::audio::{CpalRecorder, EndpointConfig};
 use kilavuz_core::capture::ScreenCapturer;
+use kilavuz_core::error::UserError;
 use kilavuz_core::harness::providers::{self, prompt_context};
 use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
 use kilavuz_core::lang::Lang;
@@ -21,7 +22,7 @@ use std::time::Duration;
 pub type PartsFactory = Box<dyn Fn(&Settings) -> Result<Parts, String> + Send>;
 pub type UiEmitter = Arc<dyn Fn(UiEvent) + Send + Sync>;
 
-const HARNESS_TIMEOUT: Duration = Duration::from_secs(90);
+pub const HARNESS_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rebuild {
@@ -190,6 +191,29 @@ impl AppState {
             .map_err(|e| eprintln!("kilavuz: history unavailable: {e}"))
             .ok();
         (st, rx)
+    }
+
+    /// The question loop's events that change app state (the pump forwards them all to the UI).
+    pub fn on_event(&mut self, e: &Event) {
+        match e {
+            Event::Usage(u) => self.record_usage(u.clone()),
+            Event::Answer { question, answer } => self.record_answer(question, answer),
+            Event::Error(UserError::NotSignedIn) => self.forget_connected(),
+            _ => {}
+        }
+    }
+
+    /// The active provider reported a sign-in error: it is no longer connected.
+    fn forget_connected(&mut self) {
+        let Some(id) = providers::ProviderId::from_kind(self.settings.harness) else { return };
+        if !self.settings.connected.contains_key(id.id()) {
+            return;
+        }
+        let mut new = self.settings.clone();
+        new.clear_connected(id);
+        if let Err(e) = self.apply_settings(new) {
+            eprintln!("kilavuz: could not save settings: {e}");
+        }
     }
 
     /// Saves an answered question to the local history, if the user keeps one.
@@ -460,6 +484,20 @@ mod tests {
         st.input(Input::Press);
         assert_eq!(*seen.lock().unwrap(), vec![serde_json::json!({"kind":"setup_needed"})]);
         assert!(matches!(st.readiness, Readiness::Failed(_)));
+    }
+
+    #[test]
+    fn sign_in_error_clears_connected() {
+        let fakes = Fakes::new(Duration::ZERO);
+        let mut s = Settings { harness: HarnessKind::ClaudeCode, ..Settings::default() };
+        s.connected.insert("claude_code".into(), 1);
+        s.connected.insert("opencode".into(), 2);
+        let (mut st, _rx) = AppState::with_parts(s, fakes.factory());
+        st.on_event(&Event::Error(kilavuz_core::error::UserError::Timeout));
+        assert_eq!(st.settings.connected.len(), 2);
+        st.on_event(&Event::Error(kilavuz_core::error::UserError::NotSignedIn));
+        assert!(!st.settings.connected.contains_key("claude_code"));
+        assert!(st.settings.connected.contains_key("opencode"));
     }
 
     fn wait_for(rx: &std::sync::mpsc::Receiver<Event>, want: Event) {

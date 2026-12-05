@@ -21,6 +21,8 @@ pub enum UiEvent {
     Harness(HarnessStatus),
     Readiness(crate::state::Readiness),
     Settings(Box<kilavuz_core::settings::Settings>),
+    /// Progress of a provider's sign-in or test.
+    Provider { id: kilavuz_core::harness::providers::ProviderId, step: crate::providers::ProviderStep },
 }
 
 /// Events the user must see even when the window is hidden (it is brought forward).
@@ -59,6 +61,15 @@ impl serde::Serialize for UiEvent {
                 m.serialize_entry("kind", "settings")?;
                 m.serialize_entry("settings", s)?;
             }
+            UiEvent::Provider { id, step } => {
+                m.serialize_entry("kind", "provider")?;
+                m.serialize_entry("id", id)?;
+                let (name, detail) = step.parts();
+                m.serialize_entry("step", name)?;
+                if let Some(d) = detail {
+                    m.serialize_entry("detail", d)?;
+                }
+            }
         }
         m.end()
     }
@@ -85,11 +96,7 @@ pub fn start_pump(app: AppHandle, rx: Receiver<Event>) {
             };
             crate::popup::on_event(&app, &e);
             if let Some(st) = app.try_state::<Mutex<AppState>>() {
-                match &e {
-                    Event::Usage(u) => st.lock().unwrap().record_usage(u.clone()),
-                    Event::Answer { question, answer } => st.lock().unwrap().record_answer(question, answer),
-                    _ => {}
-                }
+                st.lock().unwrap().on_event(&e);
             }
             emit(&app, UiEvent::Core(e));
             if idle {
