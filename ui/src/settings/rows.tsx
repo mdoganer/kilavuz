@@ -2,9 +2,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BotIcon, GaugeIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, type LucideIcon } from "lucide-react";
 import * as api from "@/api";
+import { toast } from "sonner";
 import { t } from "@/i18n";
 import { accelFrom } from "@/hotkey";
-import { hotkeyKey } from "./keys";
+import { hotkeyKey, keySetBySystem } from "./keys";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -39,6 +40,8 @@ export interface RowDef {
   wide?: boolean;
   /** Shown only in developer mode. */
   devOnly?: boolean;
+  /** A description that depends on the state (default: settings.row.<id>.desc). */
+  desc?: (ctx: RowCtx) => string;
 }
 
 export const rowTitle = (id: string) => t(`settings.row.${id}.title`);
@@ -98,6 +101,23 @@ function GameInput({ ctx }: { ctx: RowCtx }) {
 /** Press the keys: the combination is a draft until Enter or leaving the box, then saved (a refused
  *  one shows the saved hotkey again). Tab and Shift+Tab move focus and never become the hotkey. */
 function HotkeyInput({ ctx }: { ctx: RowCtx }) {
+  if (keySetBySystem(ctx.status.hotkey)) return <SystemHotkey status={ctx.status.hotkey} />;
+  return <HotkeyBox ctx={ctx} />;
+}
+
+/** Wayland: show the key the desktop holds, and open the desktop's own dialog to change it. */
+function SystemHotkey({ status }: { status: api.HotkeyStatus }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className={status.active ? "text-sm" : "text-sm text-destructive"}>{status.active ? status.accel : t("settings.hotkey_none")}</span>
+      <Button variant="outline" size="sm" onClick={() => void api.configureHotkey().catch((e) => toast.error(String(e)))}>
+        {t("settings.hotkey_change")}
+      </Button>
+    </div>
+  );
+}
+
+function HotkeyBox({ ctx }: { ctx: RowCtx }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft === null || draft === ctx.settings.hotkey) return setDraft(null);
@@ -241,7 +261,12 @@ export const ROWS: RowDef[] = [
   },
   { id: "voice_tr", section: "voice", render: (c) => <Voice ctx={c} lang="tr" /> },
   { id: "voice_en", section: "voice", render: (c) => <Voice ctx={c} lang="en" /> },
-  { id: "hotkey", section: "keyboard", render: (c) => <HotkeyInput ctx={c} /> },
+  {
+    id: "hotkey",
+    section: "keyboard",
+    desc: (c) => (keySetBySystem(c.status.hotkey) ? t("settings.row.hotkey.desc_system") : rowDesc("hotkey")),
+    render: (c) => <HotkeyInput ctx={c} />,
+  },
   {
     id: "talk_mode",
     section: "keyboard",

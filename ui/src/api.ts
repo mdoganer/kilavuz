@@ -119,6 +119,7 @@ export const downloadModels = () => invoke<void>("download_models");
 /** `voice`: play this voice instead of the saved one (the drawer's unsaved pick). */
 export const saySample = (lang: Lang, voice?: string) => invoke<void>("say_sample", { lang, voice: voice ?? null });
 export const validateHotkey = (hotkey: string) => invoke<string>("validate_hotkey", { hotkey });
+export const configureHotkey = () => invoke<void>("configure_hotkey");
 
 export function onEvent(cb: (e: UiEvent) => void): Promise<UnlistenFn> {
   return listen<UiEvent>("kilavuz://event", (msg) => cb(msg.payload));

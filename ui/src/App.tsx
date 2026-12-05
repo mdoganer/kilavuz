@@ -123,7 +123,13 @@ export function App() {
         case "hotkey":
           setStatus((st) => (st ? { ...st, hotkey: e.status } : st));
           if (!e.status.active && e.status.backend !== "none")
-            toast.warning(`${t("banner.hotkey")} ${e.status.error ?? t("banner.hotkey_unknown")}`, { id: "hotkey" });
+            toast.warning(
+              `${t("banner.hotkey")} ${e.status.error ?? t("banner.hotkey_unknown")}`,
+              e.status.backend === "portal"
+                ? { id: "hotkey", action: { label: t("settings.hotkey_change"), onClick: () => void api.configureHotkey().catch((err) => toast.error(String(err))) } }
+                : { id: "hotkey" },
+            );
+          else if (e.status.active) toast.dismiss("hotkey");
           break;
         case "harness":
           setStatus((st) => (st ? { ...st, harness: e.status } : st));

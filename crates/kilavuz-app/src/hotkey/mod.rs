@@ -4,6 +4,8 @@
 pub mod plugin;
 #[cfg(target_os = "linux")]
 pub mod portal;
+#[cfg(target_os = "linux")]
+pub mod kde;
 
 use crate::events::{emit, UiEvent};
 use crate::state::AppState;
@@ -131,6 +133,10 @@ pub trait HotkeyBackend: Send {
     fn bind(&mut self, accel: &Accel, on_event: OnHotkey) -> Result<(), String>;
     fn unbind(&mut self);
     fn name(&self) -> &'static str;
+    /// Opens the desktop's own dialog for choosing the key (Wayland portal only).
+    fn configure(&mut self) -> Result<(), String> {
+        Err("the key is set in Kılavuz on this system".into())
+    }
 }
 
 
@@ -183,10 +189,14 @@ pub struct HotkeyManager {
     paused: bool,
 }
 
-/// Portal if `WAYLAND_DISPLAY` is set on Linux, else the plugin.
+/// On a Linux Wayland session: KDE's own shortcut service on Plasma (no dialog, the key is set
+/// in Kılavuz), otherwise the XDG portal. Everywhere else the plugin.
 pub fn choose_backend(app: &AppHandle) -> Box<dyn HotkeyBackend> {
     #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if kde::available() {
+            return Box::new(kde::KdeBackend::new(app.clone()));
+        }
         return Box::new(portal::PortalBackend::new(app.clone()));
     }
     Box::new(plugin::PluginBackend::new(app.clone()))
@@ -226,6 +236,18 @@ pub fn install(app: &AppHandle, settings: &Settings) -> HotkeyStatus {
     drop(mgr);
     report(app, status.clone());
     status
+}
+
+/// Settings "Change in system settings": the desktop's own key dialog.
+pub fn configure(app: &AppHandle) -> Result<(), String> {
+    app.state::<Mutex<HotkeyManager>>().lock().unwrap().backend.configure()
+}
+
+/// On exit: frees the key, so KDE does not keep catching it while Kılavuz is closed.
+pub fn shutdown(app: &AppHandle) {
+    if let Some(mgr) = app.try_state::<Mutex<HotkeyManager>>() {
+        mgr.lock().unwrap().backend.unbind();
+    }
 }
 
 /// Tray "Pause hotkey".

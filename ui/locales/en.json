@@ -178,5 +178,8 @@
   "usage.tokens": "{input} in · {output} out",
   "usage.by_model": "By model, last 7 days",
   "usage.none": "No questions yet.",
-  "usage.no_limits_yet": "No limit reading yet: it appears after your next question."
+  "usage.no_limits_yet": "No limit reading yet: it appears after your next question.",
+  "settings.hotkey_change": "Change in system settings",
+  "settings.hotkey_none": "No key set",
+  "settings.row.hotkey.desc_system": "Your desktop holds this shortcut: choose the key in its settings."
 }

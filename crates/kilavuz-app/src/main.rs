@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
 
 fn main() {
+    // Before anything else: a re-launch inside our own scope replaces this process.
+    #[cfg(target_os = "linux")]
+    kilavuz_app::scope::enter_own_scope(hotkey::portal::APP_ID);
     popup::use_xwayland_if_available();
     let hidden = start_hidden(&std::env::args().collect::<Vec<_>>());
     let app = tauri::Builder::default()
@@ -28,6 +31,7 @@ fn main() {
             commands::list_voices,
             commands::say_sample,
             commands::validate_hotkey,
+            commands::configure_hotkey,
             commands::list_history,
             commands::delete_history,
             commands::clear_history,
@@ -79,6 +83,8 @@ fn main() {
             if let Some(logins) = app.try_state::<providers::Logins>() {
                 logins.shutdown();
             }
+            // KDE keeps a registered key grabbed after we exit: release it.
+            hotkey::shutdown(app);
         }
     });
 }
