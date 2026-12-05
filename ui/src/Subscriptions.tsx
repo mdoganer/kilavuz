@@ -153,11 +153,16 @@ export function ModelPicker({
   settings,
   status,
   onModel,
+  onNeedConnect,
 }: {
   settings: api.Settings;
   status: api.StatusDto;
   onModel: (harness: Provider, id: string) => void;
+  /** A model of a provider that isn't connected was picked: show that provider's card instead. */
+  onNeedConnect: (id: Provider) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const connected = (id: Provider) => !!settings.connected[id];
   const active = PROVIDERS.find((p) => p.id === settings.harness);
   const [provider, setProvider] = useState<Provider>(active?.id ?? "claude_code");
   const shown = PROVIDERS.find((p) => p.id === provider)!;
@@ -167,7 +172,7 @@ export function ModelPicker({
   const ember = (id: Provider) => id === "claude_code" && "text-[var(--ember-orange)]";
 
   return (
-    <Popover onOpenChange={(open) => open && active && setProvider(active.id)}>
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o && active) setProvider(active.id); }}>
       <PopoverTrigger
         aria-label={t("subs.title")}
         className="flex items-center gap-1.5 rounded-lg bg-secondary py-1 pr-2 pl-2 text-xs transition-colors outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/40"
@@ -187,11 +192,12 @@ export function ModelPicker({
               title={r.label}
               onClick={() => setProvider(r.id)}
               className={cn(
-                "grid size-9 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40",
+                "relative grid size-9 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40",
                 provider === r.id && "bg-accent text-foreground",
               )}
             >
               <r.icon className={cn("size-4.5", provider === r.id && ember(r.id))} />
+              {!connected(r.id) && <span title={t("providers.not_connected")} className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-muted-foreground/60" />}
             </button>
           ))}
         </nav>
@@ -199,6 +205,7 @@ export function ModelPicker({
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">{shown.label}</span>
             {inUse && <span className="rounded-full bg-[var(--ember-orange)]/15 px-2 py-0.5 text-[0.7rem] text-[var(--ember-orange)]">{t("subs.in_use")}</span>}
+            {!connected(provider) && <span className="text-xs text-muted-foreground">· {t("providers.not_connected")}</span>}
             {!shown.installed(status) && <span className="text-xs text-muted-foreground">· {t("subs.not_installed")}</span>}
           </div>
           {!shown.installed(status) ? (
@@ -212,7 +219,12 @@ export function ModelPicker({
                 <p className="text-xs text-muted-foreground">{t("subs.antigravity_signin")}</p>
               )}
               {provider === "opencode" && <p className="text-xs text-muted-foreground">{t("subs.opencode_models")}</p>}
-              <ModelList models={shown.models(status)} selected={inUse ? settings[shown.setting] : null} onPick={(id) => onModel(provider, id)} />
+              <ModelList models={shown.models(status)} selected={inUse ? settings[shown.setting] : null} onPick={(id) => {
+                  if (!connected(provider)) {
+                    setOpen(false);
+                    onNeedConnect(provider);
+                  } else onModel(provider, id);
+                }} />
             </>
           )}
         </div>
