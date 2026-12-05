@@ -1,7 +1,7 @@
 // Subscriptions UI, after the reference: a model chip top right (provider rail + model list) and a
 // usage ring inside the prompt box (limit windows and reset times on click).
 import { useEffect, useState } from "react";
-import { AsteriskIcon, CheckIcon, ChevronDownIcon, SparklesIcon } from "lucide-react";
+import { AsteriskIcon, CheckIcon, ChevronDownIcon, SparklesIcon, TerminalIcon } from "lucide-react";
 import type * as api from "@/api";
 import { getLang, t } from "@/i18n";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -111,16 +111,17 @@ export function UsageRing({ status }: { status: api.StatusDto }) {
   );
 }
 
-type Provider = "claude_code" | "antigravity";
+export type Provider = "claude_code" | "antigravity" | "opencode";
 
-const PROVIDERS: { id: Provider; label: string; icon: typeof AsteriskIcon; models: (s: api.StatusDto) => api.ModelChoice[]; setting: "claude_model" | "antigravity_model" }[] = [
-  { id: "claude_code", label: "Claude", icon: AsteriskIcon, models: (s) => s.claude_models, setting: "claude_model" },
-  { id: "antigravity", label: "Antigravity", icon: SparklesIcon, models: (s) => s.antigravity_models, setting: "antigravity_model" },
+const PROVIDERS: { id: Provider; label: string; icon: typeof AsteriskIcon; models: (s: api.StatusDto) => api.ModelChoice[]; setting: "claude_model" | "antigravity_model" | "opencode_model"; program: string; installed: (s: api.StatusDto) => boolean }[] = [
+  { id: "claude_code", label: "Claude", icon: AsteriskIcon, models: (s) => s.claude_models, setting: "claude_model", program: "Claude Code", installed: () => true },
+  { id: "antigravity", label: "Antigravity", icon: SparklesIcon, models: (s) => s.antigravity_models, setting: "antigravity_model", program: "Antigravity CLI", installed: (s) => s.antigravity_installed },
+  { id: "opencode", label: "OpenCode", icon: TerminalIcon, models: (s) => s.opencode_models, setting: "opencode_model", program: "OpenCode", installed: (s) => s.opencode_installed },
 ];
 
 function ModelList({ models, selected, onPick }: { models: api.ModelChoice[]; selected: string | null; onPick: (id: string) => void }) {
   return (
-    <div className="mt-2 flex flex-col">
+    <div className="mt-2 flex max-h-72 flex-col overflow-y-auto">
       {models.map((m) => {
         const on = m.id === selected;
         return (
@@ -198,18 +199,19 @@ export function ModelPicker({
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">{shown.label}</span>
             {inUse && <span className="rounded-full bg-[var(--ember-orange)]/15 px-2 py-0.5 text-[0.7rem] text-[var(--ember-orange)]">{t("subs.in_use")}</span>}
-            {provider === "antigravity" && !status.antigravity_installed && <span className="text-xs text-muted-foreground">· {t("subs.not_installed")}</span>}
+            {!shown.installed(status) && <span className="text-xs text-muted-foreground">· {t("subs.not_installed")}</span>}
           </div>
-          {provider === "antigravity" && !status.antigravity_installed ? (
-            <p className="text-xs text-muted-foreground">{t("subs.antigravity_hint")}</p>
+          {!shown.installed(status) ? (
+            <p className="text-xs text-muted-foreground">{t(`subs.${provider}_hint`)}</p>
           ) : (
             <>
               <span className="truncate text-xs text-muted-foreground">
-                {(inUse && status.harness?.version) || (provider === "antigravity" ? "Antigravity CLI" : "Claude Code")}
+                {(inUse && status.harness?.version) || shown.program}
               </span>
               {provider === "antigravity" && inUse && status.harness?.signed_in === false && (
                 <p className="text-xs text-muted-foreground">{t("subs.antigravity_signin")}</p>
               )}
+              {provider === "opencode" && <p className="text-xs text-muted-foreground">{t("subs.opencode_models")}</p>}
               <ModelList models={shown.models(status)} selected={inUse ? settings[shown.setting] : null} onPick={(id) => onModel(provider, id)} />
             </>
           )}

@@ -4,12 +4,12 @@ use crate::events::{emit, UiEvent};
 use crate::hotkey::HotkeyStatus;
 use crate::state::{harness_for, AppState, Readiness};
 use kilavuz_core::error::UserError;
-use kilavuz_core::harness::{antigravity, claude, process, HarnessStatus, ModelChoice, Usage};
+use kilavuz_core::harness::{antigravity, claude, opencode, process, HarnessStatus, ModelChoice, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, State};
 use kilavuz_core::paths;
-use kilavuz_core::settings::Settings;
+use kilavuz_core::settings::{HarnessKind, Settings};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -31,6 +31,10 @@ pub struct StatusDto {
     /// Each provider's models, for the picker; `models` is the chosen harness's.
     pub claude_models: Vec<ModelChoice>,
     pub antigravity_models: Vec<ModelChoice>,
+    /// An `opencode` command is on PATH or in the usual install folders.
+    pub opencode_installed: bool,
+    /// What `opencode models` lists now (free models plus signed-in providers').
+    pub opencode_models: Vec<ModelChoice>,
 }
 
 #[tauri::command]
@@ -61,20 +65,29 @@ pub fn save_settings(app: AppHandle, state: St, settings: Settings) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
+/// Async: listing OpenCode models runs a process, which must not block the main thread.
+#[tauri::command(async)]
 pub fn get_status(state: St) -> StatusDto {
+    // Runs `opencode models`: outside the lock so a question in progress is not held up.
+    let opencode_models = opencode::list_models();
     let st = state.lock().unwrap();
+    let models = match st.settings.harness {
+        HarnessKind::OpenCode => opencode_models.clone(),
+        _ => harness_for(&st.settings).models(),
+    };
     StatusDto {
         state: st.state(),
         readiness: st.readiness.clone(),
         harness: st.harness_status.clone(),
         hotkey: st.hotkey.clone(),
         ui_lang: st.ui_lang(),
-        models: harness_for(&st.settings).models(),
+        models,
         usage: st.usage.clone(),
         antigravity_installed: process::resolve_program("agy", &process::default_extra_dirs()).is_some(),
         claude_models: claude::model_choices(),
         antigravity_models: antigravity::model_choices(),
+        opencode_installed: process::resolve_program("opencode", &process::default_extra_dirs()).is_some(),
+        opencode_models,
     }
 }
 

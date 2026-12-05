@@ -51,10 +51,10 @@ function aiLine(status: api.StatusDto, s: api.Settings): string {
   const h = status.harness;
   if (!h) return t("ai.checking");
   if (s.harness === "command") return t("ai.command");
-  const name = s.harness === "antigravity" ? "Antigravity CLI" : "Claude Code";
+  const name = api.harnessName(s.harness);
   if (!h.installed) return t("ai.missing", { name });
   if (h.signed_in === false) return t("ai.signed_out", { name });
-  return t("ai.ok", { name, model: s.harness === "antigravity" ? s.antigravity_model : s.claude_model });
+  return t("ai.ok", { name, model: api.activeModel(s) });
 }
 
 export function SettingsDrawer({
@@ -129,6 +129,8 @@ export function SettingsDrawer({
           <Field label={t("settings.model")}>
             {draft.harness === "antigravity" ? (
               <Choice value={draft.antigravity_model} items={status.antigravity_models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("antigravity_model", v)} />
+            ) : draft.harness === "opencode" ? (
+              <Choice value={draft.opencode_model} items={status.opencode_models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("opencode_model", v)} />
             ) : (
               <Choice value={draft.claude_model} items={status.claude_models.map((m) => ({ value: m.id, label: m.label }))} onChange={(v) => set("claude_model", v)} />
             )}
