@@ -80,6 +80,8 @@
   "subs.not_installed": "Kurulu değil",
   "subs.antigravity_hint": "Kılavuz ile kullanmak için Antigravity CLI'ı (agy) kur.",
   "subs.antigravity_signin": "Oturum açık değil: bir terminalde bir kez agy çalıştırıp Google ile giriş yap.",
+  "subs.opencode_hint": "Kılavuz ile kullanmak için OpenCode'u kur.",
+  "subs.opencode_models": "Ücretsiz modeller ve opencode auth login ile giriş yaptığın sağlayıcıların modelleri. Her model ekran görüntüsünü göremez.",
   "subs.usage": "Kullanım",
   "history.title": "Geçmiş",
   "history.empty": "Soruların burada görünecek.",

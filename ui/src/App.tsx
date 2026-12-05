@@ -11,7 +11,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { GameField } from "@/GameField";
 import { HistoryDrawer } from "@/HistoryDrawer";
 import { SettingsDrawer } from "@/SettingsDrawer";
-import { ModelPicker, UsageRing } from "@/Subscriptions";
+import { ModelPicker, UsageRing, type Provider } from "@/Subscriptions";
 import { SpectrumButton, levelToAmp } from "@/SpectrumButton";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +24,7 @@ function errorText(e: api.UserError): string {
 
 function harnessProblem(h: api.HarnessStatus | null, s: api.Settings): string | null {
   if (!h || s.harness === "command") return null;
-  const name = s.harness === "antigravity" ? "Antigravity CLI" : "Claude Code";
+  const name = api.harnessName(s.harness);
   if (!h.installed) return t("ai.missing", { name });
   if (h.signed_in === false) return t("ai.signed_out", { name });
   return null;
@@ -129,9 +129,9 @@ export function App() {
     if (holding.current) void api.talk(false);
     holding.current = false;
   };
-  const saveModel = async (harness: "claude_code" | "antigravity", id: string) => {
+  const saveModel = async (harness: Provider, id: string) => {
     // Start from the saved settings so nothing changed elsewhere is overwritten.
-    const key = harness === "antigravity" ? "antigravity_model" : "claude_model";
+    const key = ({ claude_code: "claude_model", antigravity: "antigravity_model", opencode: "opencode_model" } as const)[harness];
     const next = { ...(await api.getSettings()), harness, [key]: id };
     await api.saveSettings(next);
     setSettings(await api.getSettings());

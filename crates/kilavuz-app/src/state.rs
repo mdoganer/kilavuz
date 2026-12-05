@@ -7,6 +7,7 @@ use kilavuz_core::capture::ScreenCapturer;
 use kilavuz_core::harness::claude::ClaudeCode;
 use kilavuz_core::harness::command::CommandHarness;
 use kilavuz_core::harness::antigravity::AntigravityCli;
+use kilavuz_core::harness::opencode::OpenCode;
 use kilavuz_core::harness::{Harness, HarnessStatus, Usage};
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
@@ -51,6 +52,7 @@ pub fn needs_rebuild(old: &Settings, new: &Settings) -> Rebuild {
         || old.history_turns != new.history_turns;
     let harness = old.claude_model != new.claude_model
         || old.antigravity_model != new.antigravity_model
+        || old.opencode_model != new.opencode_model
         || old.game != new.game
         || old.notes != new.notes
         || old.prompt_base != new.prompt_base
@@ -116,6 +118,7 @@ pub fn harness_for(s: &Settings) -> Box<dyn Harness> {
     match s.harness {
         HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
         HarnessKind::Antigravity => Box::new(AntigravityCli::new(None, s.antigravity_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
+        HarnessKind::OpenCode => Box::new(OpenCode::new(None, s.opencode_model.clone(), s.history_turns, HARNESS_TIMEOUT, prompt_ctx(s))),
         HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), HARNESS_TIMEOUT, prompt_ctx(s))),
     }
 }

@@ -80,6 +80,8 @@
   "subs.not_installed": "Not installed",
   "subs.antigravity_hint": "Install Antigravity CLI (agy) to use it with Kılavuz.",
   "subs.antigravity_signin": "Not signed in: run agy in a terminal once and sign in with Google.",
+  "subs.opencode_hint": "Install OpenCode to use it with Kılavuz.",
+  "subs.opencode_models": "Free models, plus those of providers you sign in to with opencode auth login. Not every model can see screenshots.",
   "subs.usage": "Usage",
   "history.title": "History",
   "history.empty": "Your questions will show up here.",

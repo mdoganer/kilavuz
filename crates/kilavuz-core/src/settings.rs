@@ -25,6 +25,9 @@ pub enum HarnessKind {
     /// Antigravity CLI (`agy`). Reads the old Gemini CLI setting too: Gemini CLI is gone for individual accounts.
     #[serde(alias = "gemini")]
     Antigravity,
+    /// OpenCode (`opencode run`).
+    #[serde(rename = "opencode")]
+    OpenCode,
     Command,
 }
 
@@ -66,6 +69,8 @@ pub struct Settings {
     pub claude_model: String,
     /// An `agy --model` id, used when `harness` is `antigravity`.
     pub antigravity_model: String,
+    /// An `opencode run -m` id (`provider/model`), used when `harness` is `opencode`.
+    pub opencode_model: String,
     pub history_turns: u32,
     pub command_template: Vec<String>,
     pub capture: CaptureMode,
@@ -101,6 +106,7 @@ impl Default for Settings {
             harness: HarnessKind::ClaudeCode,
             claude_model: "haiku".into(),
             antigravity_model: crate::harness::antigravity::DEFAULT_MODEL.into(),
+            opencode_model: crate::harness::opencode::DEFAULT_MODEL.into(),
             history_turns: 4,
             command_template: Vec::new(),
             capture: CaptureMode::CursorMonitor,
@@ -144,6 +150,7 @@ impl Settings {
         match self.harness {
             HarnessKind::ClaudeCode => &self.claude_model,
             HarnessKind::Antigravity => &self.antigravity_model,
+            HarnessKind::OpenCode => &self.opencode_model,
             HarnessKind::Command => "command",
         }
     }
@@ -206,6 +213,17 @@ mod tests {
         assert_eq!(s.active_model(), "gemini-4-neon-low");
         s.save(&p).unwrap();
         assert!(std::fs::read_to_string(&p).unwrap().contains(r#""harness": "antigravity""#));
+    }
+    #[test]
+    fn opencode_harness_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"harness":"opencode","opencode_model":"anthropic/claude-sonnet-5-5"}"#).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert_eq!(s.harness, HarnessKind::OpenCode);
+        assert_eq!(s.active_model(), "anthropic/claude-sonnet-5-5");
+        s.save(&p).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains(r#""harness": "opencode""#));
     }
     #[test]
     fn old_gemini_cli_setting_becomes_antigravity() {

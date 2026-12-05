@@ -14,6 +14,7 @@ export interface Settings {
   harness: Harness;
   claude_model: string;
   antigravity_model: string;
+  opencode_model: string;
   history_turns: number;
   command_template: string[];
   capture: "cursor_monitor" | "primary";
@@ -36,7 +37,11 @@ export interface Settings {
   recent_games: string[];
 }
 
-export type Harness = "claude_code" | "antigravity" | "command";
+export type Harness = "claude_code" | "antigravity" | "opencode" | "command";
+export const harnessName = (h: Harness): string =>
+  ({ claude_code: "Claude Code", antigravity: "Antigravity CLI", opencode: "OpenCode", command: "" })[h];
+export const activeModel = (s: Settings): string =>
+  ({ claude_code: s.claude_model, antigravity: s.antigravity_model, opencode: s.opencode_model, command: "" })[s.harness];
 export interface HarnessStatus { installed: boolean; program: string | null; version: string | null; signed_in: boolean | null }
 export interface HotkeyStatus { active: boolean; backend: string; accel: string; error: string | null }
 export interface ModelChoice { id: string; label: string }
@@ -59,6 +64,8 @@ export interface StatusDto {
   antigravity_installed: boolean;
   claude_models: ModelChoice[];
   antigravity_models: ModelChoice[];
+  opencode_installed: boolean;
+  opencode_models: ModelChoice[];
 }
 
 export interface UserError { code: string; detail?: string }
