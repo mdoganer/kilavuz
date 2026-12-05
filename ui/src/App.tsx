@@ -46,6 +46,8 @@ export function App() {
   const [connectOpen, setConnectOpen] = useState<boolean | null>(null);
   const [focusProvider, setFocusProvider] = useState<api.ProviderId | null>(null);
   const [, setLangTick] = useState(0);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const holding = useRef(false);
   const level = useRef(0);
 
@@ -83,10 +85,14 @@ export function App() {
           setLast({ question: e.question, answer: e.answer, error: false });
           setHistoryVersion((v) => v + 1);
           break;
-        case "error":
-          toast.error(errorText(e.error));
+        case "error": {
+          // Signed out mid-game: the same Sign in action as the signed-out toast.
+          const harness = settingsRef.current?.harness;
+          const id = e.error.code === "not_signed_in" && harness && harness !== "command" ? harness : null;
+          toast.error(errorText(e.error), id ? { action: { label: t("ai.sign_in"), onClick: () => openProvider(id) } } : undefined);
           setLast((l) => (l && !l.answer ? { ...l, answer: errorText(e.error), error: true } : l));
           break;
+        }
         case "setup_needed":
           toast.warning(t("banner.setup"));
           setStatus((st) => (st && st.readiness.kind === "ready" ? { ...st, readiness: { kind: "models_missing", detail: [] } } : st));
@@ -117,13 +123,14 @@ export function App() {
       }
     });
     return () => void unlisten.then((u) => u());
-  }, [refresh]);
+  }, [refresh, openProvider]);
 
   // A broken AI tool is worth one toast, not a permanent banner.
   const problem = settings && status ? harnessProblem(status.harness, settings) : null;
   const signedOutId = settings && status?.harness?.installed && status.harness.signed_in === false && settings.harness !== "command" ? settings.harness : null;
   useEffect(() => {
-    if (!problem) return;
+    // Signed in again (from a card): the old "signed out" toast no longer holds.
+    if (!problem) return void toast.dismiss("harness");
     toast.error(problem, {
       id: "harness",
       action: signedOutId ? { label: t("ai.sign_in"), onClick: () => openProvider(signedOutId) } : undefined,
