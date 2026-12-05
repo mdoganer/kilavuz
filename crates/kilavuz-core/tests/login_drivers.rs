@@ -42,6 +42,11 @@ echo "  https://accounts.google.com/o/oauth2/auth?client_id=x&state=y" >&2
 echo "" >&2
 echo "Waiting for authentication (timeout 60s)..." >&2
 echo "Or, paste the authorization code here and press Enter:" >&2
+if [ "$FAKE_MODE" = ignore_hup ]; then
+  # Ignores the hang-up a terminal close sends: only a hard kill ends it.
+  trap '' HUP
+  exec sleep 30
+fi
 if [ "$FAKE_MODE" = closed ]; then
   # Closes its output but keeps running: the driver is then waiting for it to exit.
   exec >&- 2>&-
@@ -345,4 +350,17 @@ fn agy_cancel_does_not_wait_for_the_process_to_exit() {
 fn login_step_serializes_with_tag_and_detail() {
     assert_eq!(serde_json::to_string(&LoginStep::NeedCode).unwrap(), r#"{"step":"need_code"}"#);
     assert_eq!(serde_json::to_string(&LoginStep::Url("u".into())).unwrap(), r#"{"step":"url","detail":"u"}"#);
+}
+
+#[test]
+fn agy_cancel_kills_a_process_that_ignores_hangup() {
+    let (dir, prog) = fake("ignore_hup");
+    let (cb, rx) = collector();
+    let h = start_agy(&prog, cb);
+    steps_until(&rx, &LoginStep::NeedCode);
+    let pid = wait_for_pid_file(dir.path(), "agy.pid");
+    let t = Instant::now();
+    h.cancel();
+    assert!(t.elapsed() < Duration::from_secs(3), "cancel took {:?}", t.elapsed());
+    assert!(gone_within_1s(&pid), "agy {pid} still running");
 }
