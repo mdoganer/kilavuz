@@ -11,8 +11,9 @@ export interface Settings {
   ui_language: Lang | null;
   game: string;
   notes: string;
-  harness: "claude_code" | "command";
+  harness: Harness;
   claude_model: string;
+  antigravity_model: string;
   history_turns: number;
   command_template: string[];
   capture: "cursor_monitor" | "primary";
@@ -35,6 +36,7 @@ export interface Settings {
   recent_games: string[];
 }
 
+export type Harness = "claude_code" | "antigravity" | "command";
 export interface HarnessStatus { installed: boolean; program: string | null; version: string | null; signed_in: boolean | null }
 export interface HotkeyStatus { active: boolean; backend: string; accel: string; error: string | null }
 export interface ModelChoice { id: string; label: string }
@@ -54,7 +56,9 @@ export interface StatusDto {
   ui_lang: Lang;
   models: ModelChoice[];
   usage: Usage | null;
-  gemini_installed: boolean;
+  antigravity_installed: boolean;
+  claude_models: ModelChoice[];
+  antigravity_models: ModelChoice[];
 }
 
 export interface UserError { code: string; detail?: string }

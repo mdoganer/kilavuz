@@ -24,8 +24,9 @@ function errorText(e: api.UserError): string {
 
 function harnessProblem(h: api.HarnessStatus | null, s: api.Settings): string | null {
   if (!h || s.harness === "command") return null;
-  if (!h.installed) return t("ai.missing");
-  if (h.signed_in === false) return t("ai.signed_out");
+  const name = s.harness === "antigravity" ? "Antigravity CLI" : "Claude Code";
+  if (!h.installed) return t("ai.missing", { name });
+  if (h.signed_in === false) return t("ai.signed_out", { name });
   return null;
 }
 
@@ -128,9 +129,10 @@ export function App() {
     if (holding.current) void api.talk(false);
     holding.current = false;
   };
-  const saveModel = async (id: string) => {
+  const saveModel = async (harness: "claude_code" | "antigravity", id: string) => {
     // Start from the saved settings so nothing changed elsewhere is overwritten.
-    const next = { ...(await api.getSettings()), claude_model: id };
+    const key = harness === "antigravity" ? "antigravity_model" : "claude_model";
+    const next = { ...(await api.getSettings()), harness, [key]: id };
     await api.saveSettings(next);
     setSettings(await api.getSettings());
   };
@@ -146,7 +148,7 @@ export function App() {
       <header className="flex items-center gap-2 px-4 pt-3 pb-2">
         <GameField game={settings.game} onSaved={setSettings} />
         <div className="ml-auto" />
-        <ModelPicker settings={settings} status={status} onModel={(id) => void saveModel(id)} />
+        <ModelPicker settings={settings} status={status} onModel={(h, id) => void saveModel(h, id)} />
         <Button variant="ghost" size="icon-sm" aria-label={t("history.title")} onClick={() => setHistoryOpen(true)}>
           <HistoryIcon strokeWidth={1.75} />
         </Button>
@@ -223,7 +225,7 @@ export function App() {
             placeholder={t("main.ask")}
             className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
-          <UsageRing status={status} />
+          {settings.harness === "claude_code" && <UsageRing status={status} />}
           <Button
             size="icon"
             className="rounded-full bg-ember text-white hover:opacity-90 disabled:bg-none disabled:bg-secondary disabled:text-muted-foreground"

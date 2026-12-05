@@ -5,6 +5,7 @@ use kilavuz_core::audio::{list_input_devices, CpalRecorder, EndpointConfig, List
 use kilavuz_core::capture::ScreenCapturer;
 use kilavuz_core::harness::claude::ClaudeCode;
 use kilavuz_core::harness::command::CommandHarness;
+use kilavuz_core::harness::antigravity::AntigravityCli;
 use kilavuz_core::harness::Harness;
 use kilavuz_core::lang::Lang;
 use kilavuz_core::models;
@@ -73,6 +74,7 @@ fn harness(s: &Settings) -> Box<dyn Harness> {
     let timeout = Duration::from_secs(90);
     match s.harness {
         HarnessKind::ClaudeCode => Box::new(ClaudeCode::new(None, s.claude_model.clone(), s.history_turns, timeout, prompt_ctx(s))),
+        HarnessKind::Antigravity => Box::new(AntigravityCli::new(None, s.antigravity_model.clone(), s.history_turns, timeout, prompt_ctx(s))),
         HarnessKind::Command => Box::new(CommandHarness::new(s.command_template.clone(), timeout, prompt_ctx(s))),
     }
 }
