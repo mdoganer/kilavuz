@@ -54,8 +54,7 @@ cargo build --release
 ./target/release/kilavuz-cli run             # Enter = talk / send / stop, q = quit
 ```
 
-AI: Claude Code (`"harness": "claude_code"`) or Antigravity CLI (`"harness": "antigravity"`, run `agy`
-once to sign in; Gemini CLI is no longer available to individual accounts), picked from the model chip in the app.
+AI: install the tool you want, then connect it in the app (first run shows a "Connect an AI" screen; later, Providers in settings): Claude Code (https://code.claude.com/docs/en/setup), Antigravity CLI (https://antigravity.google/download) or OpenCode (https://opencode.ai/docs/). Gemini CLI is no longer available to individual accounts. The model chip in the app picks which one answers (`"harness"` in the settings file).
 
 Settings: `~/.config/kilavuz/settings.json` (Linux) or `%APPDATA%\kilavuz\config\settings.json` (Windows).
 Tests: `cargo test --workspace`; with models downloaded, `cargo test --workspace -- --include-ignored`.
