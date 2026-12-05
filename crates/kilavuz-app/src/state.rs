@@ -196,15 +196,13 @@ impl AppState {
 
     /// The question loop's events that change app state (the pump forwards them all to the UI).
     pub fn on_event(&mut self, e: &Event) {
+        if wants_antigravity_usage(self.settings.harness, e) {
+            self.read_antigravity_usage();
+        }
         match e {
             Event::Usage(u) => self.record_usage(u.clone()),
             Event::Tokens(t) => self.record_tokens(*t),
-            Event::Answer { question, answer } => {
-                self.record_answer(question, answer);
-                if self.settings.harness == HarnessKind::Antigravity {
-                    self.read_antigravity_usage();
-                }
-            }
+            Event::Answer { question, answer } => self.record_answer(question, answer),
             Event::Error(UserError::NotSignedIn) => self.forget_connected(),
             _ => {}
         }
@@ -234,6 +232,10 @@ impl AppState {
 
     /// Keeps the newest reading and saves it (best effort: a failed write only loses the cache).
     pub fn record_usage(&mut self, usage: Usage) {
+        // A slower read can finish after a newer one: keep the newest.
+        if self.usage.get(&usage.harness).is_some_and(|old| old.read_at > usage.read_at) {
+            return;
+        }
         self.usage.insert(usage.harness.clone(), usage);
         if let Some(path) = &self.usage_path {
             save_usage(path, &self.usage);
@@ -367,6 +369,13 @@ impl AppState {
     }
 }
 
+
+/// Antigravity's limits are read after each reply to a question asked with it (an answer, or an
+/// error from the AI such as a limit reached), never on a timer.
+fn wants_antigravity_usage(harness: HarnessKind, e: &Event) -> bool {
+    harness == HarnessKind::Antigravity
+        && matches!(e, Event::Answer { .. } | Event::Error(UserError::Other(_) | UserError::Timeout | UserError::NotSignedIn))
+}
 
 /// The saved readings; a file from before per-provider readings (one `Usage`) still loads.
 fn load_usage(path: &Path) -> BTreeMap<String, Usage> {
@@ -567,4 +576,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn older_usage_reading_is_ignored() {
+        use kilavuz_core::harness::UsageWindow;
+        let (mut st, _rx) = AppState::with_parts(Settings::default(), Box::new(|_| Err("no parts".into())));
+        let at = |read_at: i64, used: f32| Usage { harness: "antigravity".into(), windows: vec![UsageWindow { group: None, kind: "five_hour".into(), used, resets_at: 0, limited: false }], read_at };
+        st.record_usage(at(20, 0.9));
+        st.record_usage(at(10, 0.1)); // a slower, older read finishing late
+        assert_eq!(st.usage["antigravity"].read_at, 20);
+    }
+
+    #[test]
+    fn antigravity_limits_read_after_answer_or_error() {
+        use kilavuz_core::error::UserError;
+        let answer = Event::Answer { question: "q".into(), answer: "a".into() };
+        let error = Event::Error(UserError::Other("Quota exhausted".into()));
+        assert!(wants_antigravity_usage(HarnessKind::Antigravity, &answer));
+        assert!(wants_antigravity_usage(HarnessKind::Antigravity, &error));
+        assert!(!wants_antigravity_usage(HarnessKind::ClaudeCode, &answer));
+        assert!(!wants_antigravity_usage(HarnessKind::Antigravity, &Event::Heard("q".into())));
+        // Not a reply to a question: nothing was asked.
+        assert!(!wants_antigravity_usage(HarnessKind::Antigravity, &Event::Error(UserError::NoSpeech)));
+    }
+
 }
