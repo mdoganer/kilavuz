@@ -6,7 +6,7 @@
 
 use super::process::Output;
 use super::session::{Dialect, Event, StreamHarness};
-use super::{HarnessError, ModelChoice};
+use super::{HarnessError, ModelChoice, Usage, UsageWindow};
 use crate::prompt::{one_line, system_prompt, PromptContext};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -164,6 +164,61 @@ impl Dialect for Agy {
     }
 }
 
+/// Unix seconds of an RFC 3339 UTC time (`YYYY-MM-DDTHH:MM:SSZ`, optional fraction).
+fn unix_seconds(t: &str) -> Option<i64> {
+    let (date, time) = t.trim_end_matches('Z').split_once('T')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut h = time.split(':').map(|x| x.split('.').next()?.parse::<i64>().ok());
+    let (hh, mm, ss) = (h.next()??, h.next()??, h.next()??);
+    // Days since 1970-01-01 (proleptic Gregorian; Howard Hinnant's days_from_civil).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(days * 86400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Limit windows from `agy usage --json`: one per bucket of every model group.
+pub fn parse_usage(json: &str) -> Option<Vec<UsageWindow>> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut out = Vec::new();
+    for g in groups {
+        let name = g.get("name").and_then(|n| n.as_str()).map(str::to_string);
+        for b in g.get("buckets").and_then(|b| b.as_array()).into_iter().flatten() {
+            let Some(left) = b.get("remaining_fraction").and_then(|r| r.as_f64()) else { continue };
+            let kind = if b.get("window").and_then(|w| w.as_str()) == Some("weekly") { "seven_day" } else { "five_hour" };
+            // The Unix epoch means "no reading" (a group not used yet).
+            let resets_at = b.get("reset_time").and_then(|r| r.as_str()).and_then(unix_seconds).filter(|t| *t > 0).unwrap_or(0);
+            out.push(UsageWindow {
+                kind: kind.into(),
+                used: (1.0 - left).clamp(0.0, 1.0) as f32,
+                resets_at,
+                limited: left <= 0.0,
+                group: name.clone(),
+            });
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The account's Antigravity limits, from `agy usage --json`; None if agy is missing, signed out or fails.
+pub fn read_usage(program: Option<&Path>) -> Option<Usage> {
+    let program = match program {
+        Some(p) => p.exists().then(|| p.to_path_buf())?,
+        None => super::process::resolve_program("agy", &super::process::default_extra_dirs())?,
+    };
+    let mut c = super::process::command(&program);
+    c.args(["usage", "--json"]);
+    let out = super::process::run_capture(c, Duration::from_secs(15)).ok()?;
+    let windows = parse_usage(&out.stdout)?;
+    let read_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    Some(Usage { harness: "antigravity".into(), windows, read_at })
+}
+
 pub type AntigravityCli = StreamHarness<Agy>;
 
 impl StreamHarness<Agy> {
@@ -245,6 +300,34 @@ mod tests {
         let line = r#"{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"PONG\n","duration_seconds":3.0,"num_turns":1,"usage":{"input_tokens":10984,"output_tokens":27,"thinking_tokens":24,"cache_read_tokens":0,"total_tokens":11011}}}"#;
         let Some(Event::Result { tokens, .. }) = parse_line(line) else { panic!("no result") };
         assert_eq!(tokens, Some(crate::harness::TokenCount { input: 10984, output: 51 }));
+    }
+
+
+    /// `agy usage --json` from agy 1.5.22 (descriptions shortened).
+    const USAGE: &str = r#"{"conversation_id":"","status":"SUCCESS","response":"…","command":{"name":"usage","data":{"description":"…","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.9828967452049255,"reset_time":"2026-12-11T21:07:25Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.984037458896637,"reset_time":"2026-12-05T13:18:30Z"}]},{"name":"Claude and GPT models","description":"…","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+
+    #[test]
+    fn parse_usage_maps_groups_and_buckets() {
+        let w = parse_usage(USAGE).expect("windows");
+        assert_eq!(w.len(), 4);
+        let weekly = &w[0];
+        assert_eq!((weekly.kind.as_str(), weekly.group.as_deref()), ("seven_day", Some("Gemini Models")));
+        assert!((weekly.used - 0.0171).abs() < 0.001, "{}", weekly.used);
+        assert_eq!(weekly.resets_at, 1797023245);
+        assert!(!weekly.limited);
+        assert_eq!((w[1].kind.as_str(), w[1].resets_at), ("five_hour", 1796476710));
+        assert_eq!((w[3].group.as_deref(), w[3].used, w[3].resets_at), (Some("Claude and GPT models"), 0.0, 0));
+    }
+
+    #[test]
+    fn parse_usage_rejects_garbage() {
+        assert_eq!(parse_usage("not json"), None);
+        assert_eq!(parse_usage(r#"{"status":"ERROR","error":"authentication failed or timed out"}"#), None);
+    }
+
+    #[test]
+    fn read_usage_failure_is_none() {
+        assert_eq!(read_usage(Some(Path::new("/nonexistent/dir/agy"))), None);
     }
 
 }

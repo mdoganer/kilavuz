@@ -51,6 +51,7 @@ fn rate_limit(v: &serde_json::Value) -> Option<Vec<UsageWindow>> {
         .iter()
         .filter_map(|(kind, w)| {
             Some(UsageWindow {
+                group: None,
                 kind: kind.clone(),
                 used: w.get("utilization")?.as_f64()?.clamp(0.0, 1.0) as f32,
                 resets_at: w.get("resetsAt").and_then(|r| r.as_i64()).unwrap_or(0),
@@ -73,8 +74,8 @@ mod tests {
         assert_eq!(
             parse_line(line),
             Some(Event::RateLimit(vec![
-                UsageWindow { kind: "five_hour".into(), used: 0.28, resets_at: 1796421000, limited: false },
-                UsageWindow { kind: "seven_day".into(), used: 0.07, resets_at: 1796936400, limited: false },
+                UsageWindow { group: None, kind: "five_hour".into(), used: 0.28, resets_at: 1796421000, limited: false },
+                UsageWindow { group: None, kind: "seven_day".into(), used: 0.07, resets_at: 1796936400, limited: false },
             ]))
         );
     }
@@ -90,7 +91,7 @@ mod tests {
         let line = r#"{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":5,"status":"rejected"}}}}"#;
         assert_eq!(
             parse_line(line),
-            Some(Event::RateLimit(vec![UsageWindow { kind: "five_hour".into(), used: 1.0, resets_at: 5, limited: true }]))
+            Some(Event::RateLimit(vec![UsageWindow { group: None, kind: "five_hour".into(), used: 1.0, resets_at: 5, limited: true }]))
         );
     }
 
