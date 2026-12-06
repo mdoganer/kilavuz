@@ -12,7 +12,7 @@ answer aloud in Turkish or English.
 Nothing runs between questions: no screen streaming and no per-minute cost.
 
 <p align="center">
-  <img src=".github/images/app-window.png" alt="The Kılavuz window: hold-to-talk button, provider picker and a text box to ask about your game" width="720">
+  <img src=".github/images/demo-loop.gif" alt="The Kılavuz window going from Hold to talk to Listening, Thinking and then reading the answer aloud" width="440">
 </p>
 
 ## Install
@@ -88,6 +88,13 @@ Settings are stored in:
 ## How it works
 hotkey → screenshot + microphone recording that stops when you stop talking → speech-to-text →
 the AI CLI, in one persistent session → text-to-speech + answer popup.
+
+<p align="center">
+  <img src=".github/images/how-it-works.gif" alt="The four steps: press the hotkey, ask out loud, Kılavuz sends the screenshot to your AI, Kılavuz reads the answer aloud" width="900">
+</p>
+
+<sub>Game scene: [Veloren](https://veloren.net) 0.17, screenshot from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Veloren-0.17-screenshot-sunset.jpg), CC0.</sub>
 
 ## Build from source
 
