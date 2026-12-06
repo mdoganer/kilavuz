@@ -1,11 +1,19 @@
 # Kılavuz
 
+[![Kılavuz: a voice assistant for your PC games](.github/images/kilavuz-banner.jpg)](https://kilavuz.netlify.app/)
+
+**Website: [kilavuz.netlify.app](https://kilavuz.netlify.app/)**
+
 A voice assistant for games. Press a hotkey and ask a question out loud. Kılavuz takes one
 screenshot, transcribes your question on your computer, sends both to an AI CLI you already use
 (Claude Code, Antigravity or OpenCode, on your own subscription, no API key), and reads the
 answer aloud in Turkish or English.
 
 Nothing runs between questions: no screen streaming and no per-minute cost.
+
+<p align="center">
+  <img src=".github/images/app-window.png" alt="The Kılavuz window: hold-to-talk button, provider picker and a text box to ask about your game" width="720">
+</p>
 
 ## Install
 
