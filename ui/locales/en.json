@@ -145,6 +145,8 @@
   "connect.continue": "Continue",
   "providers.not_installed": "Not installed",
   "providers.install": "How to install",
+  "providers.install_now": "Install",
+  "providers.installing": "Installing…",
   "providers.check_again": "Check again",
   "providers.signed_out": "Not signed in",
   "providers.sign_in": "Sign in",

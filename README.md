@@ -47,7 +47,11 @@ appear, install `libayatana-appindicator` (on Debian/Ubuntu the package is
 `libayatana-appindicator3-1`).
 
 ### Connect an AI
-Kılavuz uses an AI CLI you install and sign in to yourself. Install at least one:
+Kılavuz uses an AI CLI signed in to your own subscription. You need at least one. If a tool
+isn't installed, its card on the **Connect an AI** screen has an **Install** button that runs
+the tool's official installer for your user account (no admin rights needed). On Linux this
+needs `bash` and `curl`. On Windows it needs only PowerShell, which Windows includes. You can
+also install a tool yourself:
 
 - [Claude Code](https://code.claude.com/docs/en/setup)
 - [Antigravity CLI](https://antigravity.google/download)

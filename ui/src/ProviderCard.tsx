@@ -10,16 +10,18 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 /** The latest step of a running sign-in or test, plus what the card needs to remember about it. */
-export type Live = api.ProviderStep & { url?: string; during?: "signin" | "test" };
+export type During = "signin" | "test" | "install";
+export type Live = api.ProviderStep & { url?: string; during?: During };
 
 export type CardView =
   | { kind: "not_installed" }
+  | { kind: "installing"; line?: string }
   | { kind: "signed_out" }
   | { kind: "signing_in"; url?: string; needCode: boolean }
   | { kind: "signed_in" }
   | { kind: "testing" }
   | { kind: "connected"; answer?: string }
-  | { kind: "failed"; detail: string; during: "signin" | "test" };
+  | { kind: "failed"; detail: string; during: During };
 
 /** DTO + live step -> which line and buttons to show. A running step wins over the saved state. */
 export function cardView(p: api.ProviderDto, live: Live | undefined): CardView {
@@ -38,6 +40,12 @@ export function cardView(p: api.ProviderDto, live: Live | undefined): CardView {
         return { kind: "connected", answer: live.detail };
       case "failed":
         return { kind: "failed", detail: live.detail, during: live.during ?? "signin" };
+      case "installing":
+        return { kind: "installing", line: live.detail };
+      case "installed":
+        // Until the statuses are fetched again; then the saved state shows.
+        if (!p.installed) return { kind: "installing" };
+        break;
       case "cancelled":
         break; // back to the saved state
     }
@@ -56,18 +64,21 @@ export interface ProvidersState {
   live: Partial<Record<api.ProviderId, Live>>;
   refresh: () => Promise<void>;
   /** A command was rejected: show it on the card (or, if not installed, re-check). */
-  fail: (id: api.ProviderId, err: unknown, during: "signin" | "test") => void;
+  fail: (id: api.ProviderId, err: unknown, during: During) => void;
 }
 
 /** True when the saved state contradicts a finished live step: the DTO is then the truth. */
 function stale(p: api.ProviderDto, l: Live): boolean {
   const signedOut = p.id === "opencode" ? false : p.signed_in === false;
   switch (l.step) {
+    case "installed":
+      return true; // fetched after it arrived: the DTO says what was installed
     case "connected":
       return !p.installed || p.connected_at == null;
     case "signed_in":
       return !p.installed || signedOut || p.connected_at != null;
     case "failed":
+      if (l.during === "install") return p.installed;
       if (!p.installed) return true;
       return l.during === "test" ? signedOut : p.signed_in === true;
     default:
@@ -106,9 +117,9 @@ export function useProviders(onStatus?: () => void): ProvidersState {
   }, []);
 
   const fail = useCallback(
-    (id: api.ProviderId, err: unknown, during: "signin" | "test") => {
+    (id: api.ProviderId, err: unknown, during: During) => {
       const detail = String(err);
-      if (detail.includes("not installed")) return void refresh();
+      if (detail.includes("not installed") || detail.includes("already install")) return void refresh();
       setLive((l) => ({ ...l, [id]: { step: "failed", detail, during } }));
     },
     [refresh],
@@ -135,12 +146,19 @@ export function useProviders(onStatus?: () => void): ProvidersState {
           delete next[id];
           return next;
         }
-        const during = s.step === "testing" ? "test" : s.step === "waiting" || s.step === "url" || s.step === "need_code" ? "signin" : (prev?.during ?? "signin");
+        const during: During =
+          s.step === "testing"
+            ? "test"
+            : s.step === "installing" || s.step === "installed"
+              ? "install"
+              : s.step === "waiting" || s.step === "url" || s.step === "need_code"
+                ? "signin"
+                : (prev?.during ?? "signin");
         const url = s.step === "url" ? s.detail : prev?.url;
         next[id] = { ...s, url, during } as Live;
         return next;
       });
-      if (["signed_in", "connected", "failed", "cancelled"].includes(s.step)) {
+      if (["signed_in", "connected", "failed", "cancelled", "installed"].includes(s.step)) {
         void refresh();
         statusRef.current?.();
       }
@@ -196,7 +214,7 @@ export function ProviderCard({
     if (view.kind !== "signing_in") setCode("");
   }, [view.kind]);
 
-  const run = (f: () => Promise<unknown>, during: "signin" | "test" = "signin") => {
+  const run = (f: () => Promise<unknown>, during: During = "signin") => {
     setBusy(true);
     f()
       .catch((err) => onFail?.(p.id, err, during))
@@ -204,6 +222,7 @@ export function ProviderCard({
   };
   const signIn = () => run(() => api.providerSignIn(p.id));
   const test = () => run(() => api.providerTest(p.id), "test");
+  const install = () => run(() => api.providerInstall(p.id), "install");
   const name = p.name;
 
   let line: string;
@@ -214,10 +233,19 @@ export function ProviderCard({
       line = t("providers.not_installed");
       buttons = (
         <>
-          <Button size="sm" onClick={() => void openUrl(p.install_url)}>{t("providers.install")}</Button>
+          {p.can_install && (
+            <Button size="sm" disabled={busy} onClick={install}>{t("providers.install_now")}</Button>
+          )}
+          <Button size="sm" variant={p.can_install ? "ghost" : "default"} onClick={() => void openUrl(p.install_url)}>
+            {t("providers.install")}
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => onRefresh?.()}>{t("providers.check_again")}</Button>
         </>
       );
+      break;
+    case "installing":
+      line = t("providers.installing");
+      extra = view.line ? <p className="truncate font-mono text-xs text-muted-foreground">{view.line}</p> : null;
       break;
     case "signed_out":
       line = t("providers.signed_out");
@@ -287,7 +315,14 @@ export function ProviderCard({
       line = t("providers.failed");
       extra = view.detail ? <p className="text-xs break-words text-muted-foreground">{view.detail}</p> : null;
       buttons = (
-        <Button size="sm" disabled={busy} onClick={view.during === "test" ? test : signIn}>{t("providers.try_again")}</Button>
+        <>
+          <Button size="sm" disabled={busy} onClick={view.during === "test" ? test : view.during === "install" ? install : signIn}>
+            {t("providers.try_again")}
+          </Button>
+          {view.during === "install" && (
+            <Button size="sm" variant="ghost" onClick={() => void openUrl(p.install_url)}>{t("providers.install")}</Button>
+          )}
+        </>
       );
       break;
   }

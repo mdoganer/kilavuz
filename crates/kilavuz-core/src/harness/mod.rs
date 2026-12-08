@@ -3,6 +3,7 @@ pub mod claude;
 pub mod antigravity;
 pub mod opencode;
 pub mod login;
+pub mod install;
 pub mod session;
 pub mod process;
 pub mod protocol;

@@ -12,6 +12,8 @@ pub fn default_extra_dirs() -> Vec<PathBuf> {
         dirs.push(home.join(".claude").join("local"));
         dirs.push(home.join(".npm-global").join("bin"));
         dirs.push(home.join(".bun").join("bin"));
+        // Where OpenCode's install script puts it.
+        dirs.push(home.join(".opencode").join("bin"));
     }
     #[cfg(windows)]
     if let Ok(appdata) = std::env::var("APPDATA") {

@@ -94,7 +94,9 @@ export type ProviderStep =
   | { step: "waiting" | "need_code" | "signed_in" | "cancelled" | "testing" }
   | { step: "url"; detail: string }
   | { step: "failed"; detail: string }
-  | { step: "connected"; detail: string };
+  | { step: "connected"; detail: string }
+  | { step: "installing"; detail?: string }
+  | { step: "installed" };
 export interface ProviderDto {
   id: ProviderId;
   name: string;
@@ -104,6 +106,8 @@ export interface ProviderDto {
   /** Unix seconds of the last passed test; null if not connected. */
   connected_at: number | null;
   install_url: string;
+  /** Kılavuz can run this provider's official installer on this machine. */
+  can_install: boolean;
 }
 
 export const getSettings = () => invoke<Settings>("get_settings");
@@ -136,5 +140,7 @@ export const providerSubmitCode = (code: string) => invoke<void>("provider_submi
 export const providerCancel = () => invoke<void>("provider_cancel");
 export const providerTest = (id: ProviderId) => invoke<void>("provider_test", { id });
 export const providerUse = (id: ProviderId) => invoke<void>("provider_use", { id });
+/** Rejects with "already installed" or "already installing". Progress comes as `provider` events. */
+export const providerInstall = (id: ProviderId) => invoke<void>("provider_install", { id });
 /** Null if a terminal opened; otherwise the command for the user to copy. */
 export const opencodeConnectTerminal = () => invoke<string | null>("opencode_connect_terminal");
