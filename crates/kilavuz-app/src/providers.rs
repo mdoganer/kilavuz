@@ -2,13 +2,14 @@
 
 use crate::events::{emit, UiEvent};
 use crate::state::{AppState, HARNESS_TIMEOUT};
+use kilavuz_core::harness::install;
 use kilavuz_core::harness::login::{self, LoginHandle, LoginStep};
 use kilavuz_core::harness::providers::{self, ProviderId};
 use kilavuz_core::harness::{process, HarnessError};
 use kilavuz_core::settings::{HarnessKind, Settings};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 /// How often Claude's sign-in checks `claude auth status`, and when it gives up.
@@ -29,6 +30,10 @@ pub enum ProviderStep {
     Testing,
     /// The test answer.
     Connected(String),
+    /// The installer is running; the line it printed last, if any.
+    Installing(Option<String>),
+    /// The installer finished and the tool was found.
+    Installed,
 }
 
 impl ProviderStep {
@@ -43,6 +48,8 @@ impl ProviderStep {
             ProviderStep::Cancelled => ("cancelled", None),
             ProviderStep::Testing => ("testing", None),
             ProviderStep::Connected(a) => ("connected", Some(a)),
+            ProviderStep::Installing(line) => ("installing", line.as_deref()),
+            ProviderStep::Installed => ("installed", None),
         }
     }
 }
@@ -185,6 +192,8 @@ pub struct ProviderDto {
     /// Unix seconds of the last passed test; None if not connected.
     pub connected_at: Option<i64>,
     pub install_url: &'static str,
+    /// Kılavuz can run this provider's installer here (see `provider_install`).
+    pub can_install: bool,
 }
 
 fn send(app: &AppHandle, id: ProviderId, step: ProviderStep) {
@@ -229,6 +238,7 @@ pub fn provider_statuses(app: AppHandle) -> Vec<ProviderDto> {
                     signed_in: status.signed_in,
                     connected_at: settings.connected.get(id.id()).copied(),
                     install_url: id.install_url(),
+                    can_install: !status.installed && install::can_install(id),
                 }
             })
             .collect()
@@ -287,6 +297,58 @@ pub fn provider_test(app: AppHandle, id: ProviderId) {
         refresh_if_active(&app, id, &step);
         send(&app, id, step);
     });
+}
+
+/// Providers whose installer is running, in `ProviderId::ALL` order.
+static INSTALLING: Mutex<[bool; 3]> = Mutex::new([false; 3]);
+/// The fewest milliseconds between two progress lines sent to the UI.
+const INSTALL_LINE_GAP: Duration = Duration::from_millis(200);
+
+/// Marks `id` as installing; false if its installer is already running.
+fn begin_install(id: ProviderId) -> bool {
+    let i = ProviderId::ALL.iter().position(|p| *p == id).unwrap_or(0);
+    let mut busy = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+    !std::mem::replace(&mut busy[i], true)
+}
+
+fn end_install(id: ProviderId) {
+    let i = ProviderId::ALL.iter().position(|p| *p == id).unwrap_or(0);
+    INSTALLING.lock().unwrap_or_else(|e| e.into_inner())[i] = false;
+}
+
+/// Installs `id` with its official installer, on a thread. Progress comes as `provider` events:
+/// `installing` (with the installer's latest line), then `installed` or `failed`.
+#[tauri::command]
+pub fn provider_install(app: AppHandle, id: ProviderId) -> Result<(), String> {
+    if process::resolve_program(id.program(), &process::default_extra_dirs()).is_some() {
+        return Err("already installed".into());
+    }
+    if !begin_install(id) {
+        return Err("already installing".into());
+    }
+    send(&app, id, ProviderStep::Installing(None));
+    std::thread::spawn(move || {
+        let last_sent = Mutex::new(Instant::now() - INSTALL_LINE_GAP);
+        let on_line = |line: &str| {
+            let mut last = last_sent.lock().unwrap();
+            if last.elapsed() >= INSTALL_LINE_GAP {
+                *last = Instant::now();
+                send(&app, id, ProviderStep::Installing(Some(line.to_string())));
+            }
+        };
+        let step = match install::install(id, install::INSTALL_TIMEOUT, &on_line) {
+            Ok(_) => ProviderStep::Installed,
+            Err(e) => {
+                eprintln!("kilavuz: installing {} failed: {e}", id.name());
+                ProviderStep::Failed(e)
+            }
+        };
+        end_install(id);
+        // The active harness may be the one just installed: its cached status says "not installed".
+        crate::commands::refresh_harness_status(&app);
+        send(&app, id, step);
+    });
+    Ok(())
 }
 
 /// Makes `id` the active harness.
@@ -474,6 +536,21 @@ mod tests {
         let e = UiEvent::Provider { id: ProviderId::OpenCode, step: ProviderStep::Connected("Red".into()) };
         assert_eq!(serde_json::to_value(e).unwrap(), json!({"kind":"provider","id":"opencode","step":"connected","detail":"Red"}));
         assert_eq!(ProviderStep::from(LoginStep::NeedCode), ProviderStep::NeedCode);
+        let e = UiEvent::Provider { id: ProviderId::OpenCode, step: ProviderStep::Installing(Some("50%".into())) };
+        assert_eq!(serde_json::to_value(e).unwrap(), json!({"kind":"provider","id":"opencode","step":"installing","detail":"50%"}));
+        let e = UiEvent::Provider { id: ProviderId::OpenCode, step: ProviderStep::Installing(None) };
+        assert_eq!(serde_json::to_value(e).unwrap(), json!({"kind":"provider","id":"opencode","step":"installing"}));
+        let e = UiEvent::Provider { id: ProviderId::ClaudeCode, step: ProviderStep::Installed };
+        assert_eq!(serde_json::to_value(e).unwrap(), json!({"kind":"provider","id":"claude_code","step":"installed"}));
+    }
+
+    #[test]
+    fn one_install_per_provider_at_a_time() {
+        assert!(begin_install(ProviderId::Antigravity));
+        assert!(!begin_install(ProviderId::Antigravity));
+        end_install(ProviderId::Antigravity);
+        assert!(begin_install(ProviderId::Antigravity));
+        end_install(ProviderId::Antigravity);
     }
 
     #[test]

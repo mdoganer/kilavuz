@@ -42,6 +42,7 @@ fn main() {
             providers::provider_cancel,
             providers::provider_test,
             providers::provider_use,
+            providers::provider_install,
             providers::opencode_connect_terminal,
         ])
         .on_window_event(|window, event| {

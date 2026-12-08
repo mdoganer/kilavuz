@@ -145,6 +145,8 @@
   "connect.continue": "Devam",
   "providers.not_installed": "Kurulu değil",
   "providers.install": "Nasıl kurulur",
+  "providers.install_now": "Kur",
+  "providers.installing": "Kuruluyor…",
   "providers.check_again": "Yeniden kontrol et",
   "providers.signed_out": "Giriş yapılmadı",
   "providers.sign_in": "Giriş yap",
