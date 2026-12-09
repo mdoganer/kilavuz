@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const SETTINGS_VERSION: u32 = 1;
+pub const SETTINGS_VERSION: u32 = 2;
+/// The screenshot size before v2. Its default only: the settings screen never offered another.
+const V1_MAX_IMAGE_SIDE: u32 = 1280;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -113,7 +115,8 @@ impl Default for Settings {
             history_turns: 4,
             command_template: Vec::new(),
             capture: CaptureMode::CursorMonitor,
-            max_image_side: 1280,
+            // About 790 image tokens at 16:9 on Claude, against about 1,230 at 1280.
+            max_image_side: 1024,
             whisper_model: WhisperSize::Small,
             voice_tr: "tr_TR-dfki-medium".into(),
             voice_en: "en_US-lessac-medium".into(),
@@ -141,12 +144,20 @@ impl Settings {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 let mut s: Settings = serde_json::from_str(&text)?;
-                s.version = SETTINGS_VERSION; // v1 is the only version so far
+                s.migrate();
                 Ok(s)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Brings settings saved by an older version up to date.
+    fn migrate(&mut self) {
+        if self.version < 2 && self.max_image_side == V1_MAX_IMAGE_SIDE {
+            self.max_image_side = Settings::default().max_image_side; // the old default: smaller screenshots
+        }
+        self.version = SETTINGS_VERSION;
     }
 
     /// The model id the chosen harness uses (`command` for a custom command).
@@ -210,8 +221,20 @@ mod tests {
         let s = Settings::load(Path::new("/nonexistent/x.json")).unwrap();
         assert_eq!(s.claude_model, "haiku");
         assert_eq!(s.history_turns, 4);
-        assert_eq!(s.max_image_side, 1280);
+        assert_eq!(s.max_image_side, 1024);
         assert_eq!(s.whisper_model, WhisperSize::Small);
+    }
+    #[test]
+    fn v1_default_screenshot_size_moves_to_the_new_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("s.json");
+        std::fs::write(&p, r#"{"version":1,"max_image_side":1280}"#).unwrap();
+        let s = Settings::load(&p).unwrap();
+        assert_eq!((s.version, s.max_image_side), (SETTINGS_VERSION, 1024));
+        std::fs::write(&p, r#"{"version":1,"max_image_side":1600}"#).unwrap();
+        assert_eq!(Settings::load(&p).unwrap().max_image_side, 1600, "a size the user chose stays");
+        std::fs::write(&p, r#"{"version":2,"max_image_side":1280}"#).unwrap();
+        assert_eq!(Settings::load(&p).unwrap().max_image_side, 1280, "chosen after v2: stays");
     }
     #[test]
     fn settings_roundtrip_and_partial_file() {

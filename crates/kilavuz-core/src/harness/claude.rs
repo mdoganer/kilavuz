@@ -33,6 +33,8 @@ impl Dialect for Claude {
     const ID: &'static str = "claude_code";
     const PROGRAM: &'static str = "claude";
     const NAME: &'static str = "Claude Code";
+    /// Tools off and a short system prompt: a new session costs little more than the question.
+    const FRESH_PER_QUESTION: bool = true;
 
     fn args(&self, model: &str, ctx: &PromptContext) -> Vec<String> {
         [

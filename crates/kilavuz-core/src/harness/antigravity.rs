@@ -109,6 +109,11 @@ impl Dialect for Agy {
     const ID: &'static str = "antigravity";
     const PROGRAM: &'static str = "agy";
     const NAME: &'static str = "Antigravity CLI";
+    /// Measured with agy 1.5.22: a new session costs about 15k uncached tokens (agent prompt,
+    /// opening the screenshot), a follow-up about 5k plus cache reads. So conversations continue.
+    const FRESH_PER_QUESTION: bool = false;
+    /// agy's `usage` is the session's running total.
+    const CUMULATIVE_USAGE: bool = true;
 
     fn args(&self, model: &str, _ctx: &PromptContext) -> Vec<String> {
         ["--input-format", "stream-json", "--output-format", "stream-json", "--model", model, "--mode", "plan", "--sandbox", "-p="]
