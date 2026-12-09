@@ -7,3 +7,6 @@ crates/kilavuz-app/gen/schemas/
 
 # Local design notes, plans and brand work (not shipped)
 docs/
+
+# Maintainer release scripts (local only)
+scripts/
