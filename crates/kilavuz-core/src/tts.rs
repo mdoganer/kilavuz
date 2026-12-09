@@ -3,13 +3,18 @@
 use crate::audio::{play, StopFlag};
 use crate::error::CoreError;
 use crate::lang::{detect, Lang};
+use crate::ondemand::{OnDemand, CHECK_EVERY, IDLE_UNLOAD};
 use std::path::Path;
+use std::sync::Arc;
 
 const MAX_SPEECH_CHARS: usize = 600;
 
 pub trait Tts: Send + Sync {
     /// Speaks `text` in the voice matching its language; returns early when `stop` is set.
     fn speak(&self, text: &str, stop: &StopFlag) -> Result<(), CoreError>;
+    /// Something in `lang` will likely be spoken soon: get its voice ready, without blocking.
+    /// Default: nothing.
+    fn prepare(&self, _lang: Lang) {}
 }
 
 /// Splits on . ! ? followed by whitespace, except an abbreviation like "Lv. 5".
@@ -109,9 +114,11 @@ struct Voice(sherpa_onnx::OfflineTts);
 unsafe impl Send for Voice {}
 unsafe impl Sync for Voice {}
 
+/// The two voices, each dropped after `IDLE_UNLOAD` without use (about 120 MB each once used)
+/// and loaded again when needed; `Tts::prepare` loads one ahead of time.
 pub struct Speaker {
-    tr: Voice,
-    en: Voice,
+    tr: OnDemand<Voice>,
+    en: OnDemand<Voice>,
 }
 
 fn load_voice(dir: &Path) -> Result<Voice, CoreError> {
@@ -135,21 +142,32 @@ fn load_voice(dir: &Path) -> Result<Voice, CoreError> {
 }
 
 impl Speaker {
+    /// Loads both voices now, so a missing one is reported at once.
     pub fn new(voice_tr: &Path, voice_en: &Path) -> Result<Speaker, CoreError> {
-        Ok(Speaker { tr: load_voice(voice_tr)?, en: load_voice(voice_en)? })
+        let on_demand = |dir: &Path| {
+            let dir = dir.to_path_buf();
+            OnDemand::new(Box::new(move || load_voice(&dir).map(Arc::new)), IDLE_UNLOAD, CHECK_EVERY)
+        };
+        Ok(Speaker { tr: on_demand(voice_tr)?, en: on_demand(voice_en)? })
+    }
+
+    fn voice(&self, lang: Lang) -> &OnDemand<Voice> {
+        match lang {
+            Lang::Tr => &self.tr,
+            Lang::En => &self.en,
+        }
     }
 
     /// One sentence (or short text) to mono samples and their sample rate.
     pub fn synthesize(&self, text: &str, lang: Lang) -> Result<(Vec<f32>, u32), CoreError> {
-        let voice = match lang {
-            Lang::Tr => &self.tr,
-            Lang::En => &self.en,
-        };
+        let slot = self.voice(lang);
+        let voice = slot.get()?;
         let gc = sherpa_onnx::GenerationConfig { speed: 1.0, sid: 0, ..Default::default() };
         let audio = voice
             .0
             .generate_with_config(text, &gc, None::<fn(&[f32], f32) -> bool>)
             .ok_or_else(|| CoreError::Tts(format!("could not speak {text:?}")))?;
+        slot.touch();
         Ok((audio.samples().to_vec(), audio.sample_rate() as u32))
     }
 }
@@ -176,6 +194,10 @@ impl Speaker {
 impl Tts for Speaker {
     fn speak(&self, text: &str, stop: &StopFlag) -> Result<(), CoreError> {
         self.speak_in(text, detect(&clean_for_speech(text)), stop)
+    }
+
+    fn prepare(&self, lang: Lang) {
+        self.voice(lang).prepare("the voice");
     }
 }
 
