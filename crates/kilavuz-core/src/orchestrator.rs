@@ -128,6 +128,8 @@ struct Inner {
     speak_stop: StopFlag,
     cancelled: AtomicBool,
     turn_started: Mutex<std::time::Instant>,
+    /// The language of the last question: its voice is readied when the next one starts.
+    last_lang: Mutex<Lang>,
 }
 
 pub struct Orchestrator {
@@ -154,6 +156,7 @@ impl Orchestrator {
             speak_stop: StopFlag::new(),
             cancelled: AtomicBool::new(false),
             turn_started: Mutex::new(std::time::Instant::now()),
+            last_lang: Mutex::new(ui_lang),
         };
         (Orchestrator { inner: Arc::new(inner) }, rx)
     }
@@ -238,8 +241,11 @@ impl Inner {
     }
 
     fn voice_turn(self: Arc<Self>) {
-        // Loads speech recognition while the player talks, if it was dropped when idle.
+        // Loads speech recognition while the player talks, if it was dropped when idle, and the
+        // voice of the language the player used last (errors before the question is known are
+        // spoken in the UI language: usually the same).
         self.stt.prepare();
+        self.tts.prepare(*self.last_lang.lock().unwrap());
         let cap = self.capturer.clone();
         let shot = std::thread::spawn(move || cap.lock().unwrap().screenshot());
         if self.beeps {
@@ -271,6 +277,7 @@ impl Inner {
             Err(e) => return self.fail(UserError::Other(e.to_string())),
         };
         self.emit(Event::Heard(question.clone()));
+        self.expect_language(&question);
         match shot.join() {
             Ok(Ok(image)) => self.answer(&image, question),
             Ok(Err(e)) => self.fail(UserError::Other(e.to_string())),
@@ -279,11 +286,19 @@ impl Inner {
     }
 
     fn text_turn(self: Arc<Self>, question: String) {
+        self.expect_language(&question);
         let shot = self.capturer.lock().unwrap().screenshot();
         match shot {
             Ok(image) => self.answer(&image, question),
             Err(e) => self.fail(UserError::Other(e.to_string())),
         }
+    }
+
+    /// The answer comes in the question's language: load its voice while the AI thinks.
+    fn expect_language(&self, question: &str) {
+        let lang = crate::lang::detect(question);
+        *self.last_lang.lock().unwrap() = lang;
+        self.tts.prepare(lang);
     }
 
     fn answer(&self, image: &[u8], question: String) {
@@ -397,7 +412,7 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeTts { spoken: Arc<Mutex<Vec<String>>>, long: bool, stopped: Arc<Mutex<bool>> }
+    struct FakeTts { spoken: Arc<Mutex<Vec<String>>>, long: bool, stopped: Arc<Mutex<bool>>, prepared: Arc<Mutex<Vec<Lang>>> }
     impl Tts for FakeTts {
         fn speak(&self, text: &str, stop: &StopFlag) -> Result<(), CoreError> {
             self.spoken.lock().unwrap().push(text.to_string());
@@ -408,6 +423,7 @@ mod tests {
             }
             Ok(())
         }
+        fn prepare(&self, lang: Lang) { self.prepared.lock().unwrap().push(lang); }
     }
 
     struct Rig { cap: FakeCapturer, lis: FakeListener, har: FakeHarness, tts: FakeTts }
@@ -450,6 +466,24 @@ mod tests {
             Event::State(State::Speaking),
             Event::State(State::Idle),
         ]
+    }
+
+    #[test]
+    fn voices_are_readied_before_they_are_needed() {
+        let rig = Rig::new();
+        // UI language English; the player asks in Turkish twice.
+        let (o, rx) = rig.start("Canım ne kadar kaldı?", TalkMode::Hold);
+        for _ in 0..2 {
+            o.handle(Input::Press);
+            wait_for(&rx, is_state(State::Listening), T);
+            o.handle(Input::Release);
+            wait_for(&rx, is_state(State::Idle), T);
+        }
+        // Press: the last language (at first the UI's); heard: the question's.
+        assert_eq!(*rig.tts.prepared.lock().unwrap(), vec![Lang::En, Lang::Tr, Lang::Tr, Lang::Tr]);
+        o.handle(Input::AskText("What is my health?".into()));
+        wait_for(&rx, is_state(State::Idle), T);
+        assert_eq!(rig.tts.prepared.lock().unwrap().last(), Some(&Lang::En));
     }
 
     #[test]
