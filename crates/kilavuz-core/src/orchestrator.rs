@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 pub trait Stt: Send + Sync {
     fn transcribe(&self, samples: &[f32]) -> Result<String, CoreError>;
+    /// A question is starting: get ready to transcribe, without blocking. Default: nothing.
+    fn prepare(&self) {}
 }
 
 impl Stt for crate::stt::Transcriber {
@@ -236,6 +238,8 @@ impl Inner {
     }
 
     fn voice_turn(self: Arc<Self>) {
+        // Loads speech recognition while the player talks, if it was dropped when idle.
+        self.stt.prepare();
         let cap = self.capturer.clone();
         let shot = std::thread::spawn(move || cap.lock().unwrap().screenshot());
         if self.beeps {

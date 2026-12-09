@@ -13,7 +13,7 @@ use kilavuz_core::models;
 use kilavuz_core::orchestrator::{Event, Input, Orchestrator, Parts, State, TalkMode};
 use kilavuz_core::paths;
 use kilavuz_core::settings::{HarnessKind, Settings, TalkModePref};
-use kilavuz_core::stt::Transcriber;
+use kilavuz_core::ondemand::OnDemandStt;
 use kilavuz_core::tts::Speaker;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -113,7 +113,8 @@ pub fn build_parts(s: &Settings) -> Result<Parts, String> {
     let vad = dir.join("silero_vad.onnx");
     let listener = CpalRecorder::new(s.input_device.clone(), EndpointConfig::new(s.silence_seconds, s.max_record_seconds), vad.exists().then_some(vad))
         .map_err(|e| e.to_string())?;
-    let stt = Transcriber::new(&dir, s.whisper_model, s.language).map_err(|e| e.to_string())?;
+    // Dropped when idle and loaded again on the hotkey press: Whisper holds ~740 MB once used.
+    let stt = OnDemandStt::whisper(&dir, s.whisper_model, s.language).map_err(|e| e.to_string())?;
     let tts = Speaker::new(&dir.join(format!("vits-piper-{}", s.voice_tr)), &dir.join(format!("vits-piper-{}", s.voice_en))).map_err(|e| e.to_string())?;
     Ok(Parts {
         capturer: Box::new(ScreenCapturer::new(s.capture, s.max_image_side)),
