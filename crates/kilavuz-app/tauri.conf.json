@@ -48,6 +48,9 @@
       "icons/icon.ico"
     ],
     "category": "Game",
+    "windows": {
+      "wix": { "language": "tr-TR" }
+    },
     "shortDescription": "Voice assistant for games: ask about your screen out loud",
     "longDescription": "Press a hotkey and ask a question about your game. Kılavuz takes one screenshot, transcribes your question on your computer, asks the AI CLI you connected, and reads the answer aloud in Turkish or English."
   }
