@@ -133,6 +133,18 @@ cargo test --workspace -- --include-ignored    # also run those, once the models
 cd ui && npm test                              # UI tests (Vitest)
 ```
 
+### Release
+Releases are built on the maintainer's machines (there is no CI build). `scripts/release.mjs`
+runs the tests, builds the installers for the OS it runs on, and adds them to a draft GitHub
+release (needs the [GitHub CLI](https://cli.github.com/), signed in):
+
+```sh
+node scripts/release.mjs 0.2.0   # on Linux first: sets the version, pushes, .deb .rpm .AppImage
+git pull && node scripts/release.mjs 0.2.0   # then on Windows: -setup.exe and .msi
+```
+
+Then edit the draft's notes on GitHub and publish it; publishing creates the tag.
+
 ### Repository layout
 ```
 crates/kilavuz-core/   the engine: audio, capture, speech, AI CLI harnesses, settings, kilavuz-cli
