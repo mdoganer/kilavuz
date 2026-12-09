@@ -135,7 +135,8 @@ if (!skipTests) {
 }
 
 step(`Building ${BUNDLES.map((b) => b.bundle).join(", ")}`);
-run("npx", ["tauri", "build", "--bundles", BUNDLES.map((b) => b.bundle).join(",")], { cwd: UI });
+// Through ui's `tauri` script, which runs the CLI from the folder that holds tauri.conf.json.
+run("npm", ["run", "tauri", "--", "build", "--bundles", BUNDLES.map((b) => b.bundle).join(",")], { cwd: UI });
 
 const files = BUNDLES.map(({ dir, ext }) => {
   const folder = path.join(BUNDLE, dir);
