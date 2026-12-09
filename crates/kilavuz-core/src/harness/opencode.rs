@@ -1,13 +1,14 @@
 //! OpenCode (`opencode run`), one process per question.
 //!
 //! `opencode run` talks to OpenCode's background server, so each run starts quickly. The
-//! screenshot is attached with `--file`; follow-ups continue the same OpenCode session with
-//! `--session` until `history_turns`, then a new one starts. Runs use the read-only `plan`
-//! agent and are archived so they stay out of the user's session list.
+//! screenshot is attached with `--file`. Every question is a new OpenCode session with only its
+//! own screenshot; earlier questions and answers come along as text (`TextHistory`), so old
+//! screenshots are never paid for again. Runs use the read-only `plan` agent and are archived so
+//! they stay out of the user's session list.
 
 use super::process::{command, default_extra_dirs, resolve_program, run_capture, tail};
 use super::{Harness, HarnessError, HarnessStatus, ModelChoice};
-use crate::prompt::{one_line, system_prompt, PromptContext};
+use crate::prompt::{one_line, system_prompt, PromptContext, TextHistory};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -125,13 +126,11 @@ pub fn turn_text(ctx: &PromptContext, question: &str) -> String {
 pub struct OpenCode {
     program: Option<PathBuf>,
     model: String,
-    history_turns: u32,
     timeout: Duration,
     ctx: PromptContext,
     env: Vec<(String, String)>,
-    /// The OpenCode session follow-ups go to, and how many turns it has had.
-    session: Option<String>,
-    turns: u32,
+    /// The conversation so far, as text.
+    history: TextHistory,
     /// Tokens of the last answer, until taken.
     tokens: Option<super::TokenCount>,
 }
@@ -139,7 +138,7 @@ pub struct OpenCode {
 impl OpenCode {
     /// `program: None` looks for `opencode` on PATH and in the usual install folders.
     pub fn new(program: Option<PathBuf>, model: String, history_turns: u32, timeout: Duration, ctx: PromptContext) -> OpenCode {
-        OpenCode { program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, tokens: None }
+        OpenCode { program, model, timeout, ctx, env: Vec::new(), history: TextHistory::new(history_turns), tokens: None }
     }
 
     /// Extra environment for the child process (used by tests).
@@ -150,29 +149,22 @@ impl OpenCode {
 
     pub fn args(&self, image: &Path, text: &str) -> Vec<String> {
         let mut a: Vec<String> = ["run", "--format", "json", "--agent", "plan", "--archived", "-m", &self.model].iter().map(|s| s.to_string()).collect();
-        if let Some(s) = &self.session {
-            a.extend(["-s".to_string(), s.clone()]);
-        }
         a.extend(["-f".to_string(), image.to_string_lossy().into_owned(), text.to_string()]);
         a
     }
 
     fn run(&mut self, image: &Path, question: &str) -> Result<String, HarnessError> {
         let program = find_program(&self.program).ok_or(HarnessError::NotInstalled)?;
-        if self.turns >= self.history_turns {
-            self.session = None;
-        }
         let workdir = crate::paths::cache_dir().join("session").join("opencode");
         std::fs::create_dir_all(&workdir).map_err(|e| HarnessError::Failed(e.to_string()))?;
         let mut cmd = command(&program);
-        cmd.args(self.args(image, &turn_text(&self.ctx, question)))
+        cmd.args(self.args(image, &turn_text(&self.ctx, &self.history.with_question(question))))
             .current_dir(&workdir)
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         let out = run_capture(cmd, self.timeout)?;
         let parsed = parse_output(&out.stdout);
         self.tokens = parsed.tokens;
         if let Some(err) = parsed.error {
-            self.session = None; // a broken session (e.g. a model that vanished) is not reused
             return Err(classify_error(&err));
         }
         if !out.success || parsed.text.is_empty() {
@@ -182,11 +174,7 @@ impl OpenCode {
                 e => e,
             });
         }
-        if parsed.session.is_some() && parsed.session != self.session {
-            self.session = parsed.session;
-            self.turns = 0;
-        }
-        self.turns += 1;
+        self.history.push(question, &parsed.text);
         Ok(parsed.text)
     }
 }
@@ -211,12 +199,11 @@ impl Harness for OpenCode {
 
     fn set_context(&mut self, ctx: PromptContext) {
         self.ctx = ctx;
-        self.session = None;
+        self.history.clear(); // another game or other notes: a new conversation
     }
 
     fn set_model(&mut self, model: &str) {
         self.model = model.to_string();
-        self.session = None;
     }
 
     fn ask(&mut self, image_jpeg: &[u8], question: &str) -> Result<String, HarnessError> {
@@ -234,7 +221,7 @@ impl Harness for OpenCode {
     }
 
     fn reset(&mut self) {
-        self.session = None;
+        self.history.clear();
     }
 
     fn shutdown(&mut self) {}
@@ -250,7 +237,7 @@ mod tests {
 
     #[test]
     fn args_are_json_plan_archived_with_the_screenshot() {
-        let mut h = harness(None, 4);
+        let h = harness(None, 4);
         let a = h.args(Path::new("/tmp/s.jpg"), "q");
         assert_eq!(a[0], "run");
         assert!(a.windows(2).any(|w| w[0] == "--format" && w[1] == "json"));
@@ -259,8 +246,6 @@ mod tests {
         assert!(a.contains(&"--archived".to_string()));
         assert!(!a.contains(&"-s".to_string()));
         assert_eq!(a[a.len() - 3..], ["-f".to_string(), "/tmp/s.jpg".into(), "q".into()]);
-        h.session = Some("ses_1".into());
-        assert!(h.args(Path::new("/tmp/s.jpg"), "q").windows(2).any(|w| w[0] == "-s" && w[1] == "ses_1"));
     }
 
     #[test]
@@ -301,8 +286,8 @@ mod tests {
         assert!(!h.status().installed);
     }
 
-    /// A fake `opencode run`: answers with the session it was given (or a new one) and checks
-    /// the screenshot exists; `FAKE_OPENCODE=error` fails like an unknown model.
+    /// A fake `opencode run`: answers with the session it was given (or a new one) and the text it
+    /// was sent, and checks the screenshot exists; `FAKE_OPENCODE=error` fails like an unknown model.
     #[cfg(unix)]
     fn fake() -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -316,13 +301,14 @@ mod tests {
 if [ "$FAKE_OPENCODE" = error ]; then
   printf '{"type":"error","sessionID":"ses_x","error":{"message":"Model unavailable: m"}}\n'; exit 1
 fi
-sid="ses_new_$$"; file=""
+sid="ses_new_$$"; file=""; text=""
 while [ $# -gt 0 ]; do
-  case "$1" in -s) sid="$2"; shift ;; -f) file="$2"; shift ;; esac
+  case "$1" in -s) sid="$2"; shift ;; -f) file="$2"; shift ;; *) text="$1" ;; esac
   shift
 done
 [ -f "$file" ] || { echo "no file" >&2; exit 2; }
-printf '{"type":"text","sessionID":"%s","part":{"type":"text","text":"in %s"}}\n' "$sid" "$sid"
+text=$(printf '%s' "$text" | sed 's/.*Question: //; s/"//g')
+printf '{"type":"text","sessionID":"%s","part":{"type":"text","text":"in %s: %s"}}\n' "$sid" "$sid" "$text"
 "#,
             )
             .unwrap();
@@ -341,24 +327,28 @@ printf '{"type":"text","sessionID":"%s","part":{"type":"text","text":"in %s"}}\n
 
     #[test]
     #[cfg(unix)]
-    fn follow_ups_reuse_the_session_until_history_turns() {
+    fn follow_ups_are_new_sessions_with_text_history() {
         let mut h = harness(Some(fake()), 2);
-        let first = h.ask(b"jpeg", "a").unwrap();
-        let sid = first.trim_start_matches("in ").to_string();
-        assert!(sid.starts_with("ses_new_"));
-        assert_eq!(h.ask(b"jpeg", "b").unwrap(), format!("in {sid}"));
-        assert_ne!(h.ask(b"jpeg", "c").unwrap(), format!("in {sid}"), "a third turn starts a new session");
+        let first = h.ask(b"jpeg", "alpha").unwrap();
+        assert!(first.starts_with("in ses_new_") && first.ends_with(": alpha"), "{first}");
+        let second = h.ask(b"jpeg", "beta").unwrap();
+        assert!(!second.contains("-s"), "{second}");
+        assert!(second.contains("Q: alpha A: in ses_new_") && second.ends_with("now: beta"), "{second}");
+        // history_turns 2: only the one exchange before the current question is kept.
+        let third = h.ask(b"jpeg", "gamma").unwrap();
+        // (The fake echoes its whole prompt, so beta's answer itself mentions alpha.)
+        let first_q = &third[third.find("Q: ").unwrap()..];
+        assert!(first_q.starts_with("Q: beta A: "), "{third}");
         h.reset();
-        assert!(h.session.is_none());
+        assert!(h.ask(b"jpeg", "delta").unwrap().ends_with(": delta"));
     }
 
     #[test]
     #[cfg(unix)]
-    fn error_event_fails_and_drops_the_session() {
+    fn error_event_fails_and_is_not_remembered() {
         let mut h = harness(Some(fake()), 4).with_env("FAKE_OPENCODE", "error");
-        h.session = Some("ses_old".into());
         assert_eq!(h.ask(b"jpeg", "q"), Err(HarnessError::Failed("Model unavailable: m".into())));
-        assert!(h.session.is_none());
+        assert_eq!(h.history.with_question("n"), "n");
     }
     #[test]
     fn parses_tokens() {

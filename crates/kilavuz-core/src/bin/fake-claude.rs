@@ -1,5 +1,7 @@
 //! Test double for Claude Code's headless stream-json mode. Not shipped to users.
-//! FAKE_CLAUDE_MODE: (unset) echo | die_after=N | hang | auth_error | noread
+//! FAKE_CLAUDE_MODE: (unset) echo | die_after=N | die_once=<file> | hang | auth_error | noread
+//! FAKE_CLAUDE_USAGE=cumulative: usage is the session's running total (like agy).
+//! die_once: if <file> does not exist, create it and exit before answering (the next process answers).
 use std::io::{BufRead, Write};
 
 fn main() {
@@ -17,6 +19,12 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_secs(3600)); // never reads stdin
         return;
     }
+    if let Some(marker) = mode.strip_prefix("die_once=") {
+        if std::fs::OpenOptions::new().write(true).create_new(true).open(marker).is_ok() {
+            return;
+        }
+    }
+    let cumulative = std::env::var("FAKE_CLAUDE_USAGE").as_deref() == Ok("cumulative");
     let die_after: Option<u32> = mode.strip_prefix("die_after=").and_then(|n| n.parse().ok());
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -43,7 +51,9 @@ fn main() {
             "auth_error" => serde_json::json!({"type":"result","is_error":true,"result":"OAuth token has expired"}),
             _ => {
                 let q = v["message"]["content"][1]["text"].as_str().unwrap_or("");
-                serde_json::json!({"type":"result","is_error":false,"result":format!("echo: {q} #{turns}"),"usage":{"input_tokens":10,"cache_read_input_tokens":2,"output_tokens":3}})
+                // Each answer uses 10 + 2 (cached) in, 3 out; cumulative reports the running total.
+                let n = u64::from(if cumulative { turns } else { 1 });
+                serde_json::json!({"type":"result","is_error":false,"result":format!("echo: {q} #{turns}"),"usage":{"input_tokens":10 * n,"cache_read_input_tokens":2 * n,"output_tokens":3 * n}})
             }
         };
         writeln!(out, "{result}").unwrap();

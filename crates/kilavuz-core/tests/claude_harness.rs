@@ -1,7 +1,10 @@
 //! ClaudeCode against the stream-json test double `fake-claude`.
-use kilavuz_core::harness::claude::ClaudeCode;
-use kilavuz_core::harness::{Harness, HarnessError};
-use std::path::PathBuf;
+use kilavuz_core::harness::claude::{Claude, ClaudeCode};
+use kilavuz_core::harness::process::Output;
+use kilavuz_core::harness::session::{Dialect, Event, StreamHarness};
+use kilavuz_core::harness::{Harness, HarnessError, ModelChoice, TokenCount};
+use kilavuz_core::prompt::PromptContext;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn fake(history: u32, timeout_s: u64) -> ClaudeCode {
@@ -9,25 +12,35 @@ fn fake(history: u32, timeout_s: u64) -> ClaudeCode {
 }
 
 #[test]
-fn answers_and_counts_turns() {
+fn every_question_is_a_fresh_session_with_text_history() {
     let mut h = fake(4, 10);
     assert_eq!(h.ask(b"jpg", "hi").unwrap(), "echo: hi #1");
-    assert_eq!(h.ask(b"jpg", "again").unwrap(), "echo: again #2");
+    // A new process (#1 again): the earlier screenshot is not sent, the exchange comes as text.
+    let again = h.ask(b"jpg", "again").unwrap();
+    assert!(again.contains("Q: hi A: echo: hi #1"), "{again}");
+    assert!(again.ends_with("now: again #1"), "{again}");
 }
 
 #[test]
-fn resets_after_history_turns() {
+fn history_keeps_turns_before_the_current_one() {
     let mut h = fake(2, 10);
     h.ask(b"jpg", "a").unwrap();
     h.ask(b"jpg", "b").unwrap();
-    assert!(h.ask(b"jpg", "c").unwrap().ends_with("#1"));
+    let c = h.ask(b"jpg", "c").unwrap();
+    // (The fake echoes its whole prompt, so b's answer itself mentions a.)
+    assert!(c[c.find("Q: ").unwrap()..].starts_with("Q: b A: "), "{c}");
+    h.reset();
+    assert_eq!(h.ask(b"jpg", "d").unwrap(), "echo: d #1");
 }
 
 #[test]
 fn recovers_when_child_dies() {
-    let mut h = fake(4, 10).with_env("FAKE_CLAUDE_MODE", "die_after=1");
-    assert!(h.ask(b"jpg", "a").unwrap().ends_with("#1"));
-    assert_eq!(h.ask(b"jpg", "b").unwrap(), "echo: b #1");
+    // The first process exits without answering; the question is sent again to a new one.
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("died");
+    let mut h = fake(4, 10).with_env("FAKE_CLAUDE_MODE", &format!("die_once={}", marker.display()));
+    assert_eq!(h.ask(b"jpg", "a").unwrap(), "echo: a #1");
+    assert!(marker.exists());
 }
 
 #[test]
@@ -103,7 +116,8 @@ fn usage_comes_from_rate_limit_events() {
     let u = h.usage().expect("usage after an answer");
     assert_eq!(u.harness, "claude_code");
     let five = u.windows.iter().find(|w| w.kind == "five_hour").unwrap();
-    assert!((five.used - 0.2).abs() < 1e-6, "latest reading wins: {}", five.used);
+    // Each question is a new fake process, which reports 10% after its one question.
+    assert!((five.used - 0.1).abs() < 1e-6, "{}", five.used);
     assert!(u.windows.iter().any(|w| w.kind == "seven_day"));
 }
 
@@ -113,4 +127,58 @@ fn reports_tokens_once() {
     h.ask(b"jpg", "hi").unwrap();
     assert_eq!(h.take_tokens(), Some(kilavuz_core::harness::TokenCount { input: 12, output: 3 }));
     assert_eq!(h.take_tokens(), None);
+}
+
+/// Claude's protocol, but kept like Antigravity: continued sessions, running-total usage.
+struct Continued;
+
+impl Dialect for Continued {
+    const ID: &'static str = "continued";
+    const PROGRAM: &'static str = "claude";
+    const NAME: &'static str = "Continued";
+    const FRESH_PER_QUESTION: bool = false;
+    const CUMULATIVE_USAGE: bool = true;
+
+    fn args(&self, model: &str, ctx: &PromptContext) -> Vec<String> {
+        Claude.args(model, ctx)
+    }
+    fn message(&mut self, w: &Path, image: &[u8], q: &str, ctx: &PromptContext) -> Result<String, HarnessError> {
+        Claude.message(w, image, q, ctx)
+    }
+    fn parse(line: &str) -> Option<Event> {
+        Claude::parse(line)
+    }
+    fn classify_error(text: &str) -> HarnessError {
+        Claude::classify_error(text)
+    }
+    fn models() -> Vec<ModelChoice> {
+        Vec::new()
+    }
+    fn status(run: &dyn Fn(&[&str]) -> Option<Output>) -> (Option<String>, Option<bool>) {
+        Claude::status(run)
+    }
+}
+
+fn continued(history: u32) -> StreamHarness<Continued> {
+    let program = Some(PathBuf::from(env!("CARGO_BIN_EXE_fake-claude")));
+    StreamHarness::with_dialect(Continued, program, "haiku".into(), history, Duration::from_secs(10), Default::default())
+        .with_env("FAKE_CLAUDE_USAGE", "cumulative")
+}
+
+#[test]
+fn continued_sessions_last_history_turns_without_text_history() {
+    let mut h = continued(2);
+    assert_eq!(h.ask(b"jpg", "a").unwrap(), "echo: a #1");
+    assert_eq!(h.ask(b"jpg", "b").unwrap(), "echo: b #2", "same process, question sent as is");
+    assert_eq!(h.ask(b"jpg", "c").unwrap(), "echo: c #1", "a new session after history_turns");
+}
+
+#[test]
+fn running_total_usage_becomes_each_answers_own() {
+    let mut h = continued(4);
+    let own = TokenCount { input: 12, output: 3 };
+    for q in ["a", "b", "c"] {
+        h.ask(b"jpg", q).unwrap();
+        assert_eq!(h.take_tokens(), Some(own), "question {q}");
+    }
 }

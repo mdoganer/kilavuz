@@ -1,9 +1,19 @@
-//! A harness CLI kept running as one stream-json session: one JSON object per line each way.
+//! A harness CLI driven over stream-json: one JSON object per line each way.
 //! Claude Code and Antigravity CLI share this; a `Dialect` says how each one talks.
+//!
+//! How a conversation is kept depends on the CLI (`Dialect::FRESH_PER_QUESTION`):
+//! - fresh: each question goes to a new process with only its own screenshot, and the earlier
+//!   questions and answers come along as text (`TextHistory`), so old screenshots are never sent
+//!   again. Best when the CLI's fixed prompt is small (Claude Code with its tools off).
+//! - continued: one process takes `history_turns` questions. Best when every new session costs a
+//!   lot that a follow-up gets from the provider's cache instead (Antigravity: a new session
+//!   costs about 15k uncached tokens, a follow-up about 5k).
+//!
+//! Either way the next process starts as soon as one is used up, so it is ready for the next question.
 
 use super::process::{command, default_extra_dirs, resolve_program, Output};
 use super::{Harness, HarnessError, HarnessStatus, ModelChoice, TokenCount, Usage, UsageWindow};
-use crate::prompt::PromptContext;
+use crate::prompt::{PromptContext, TextHistory};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
@@ -31,6 +41,10 @@ pub trait Dialect: Send + 'static {
     const PROGRAM: &'static str;
     /// Shown when the program exits without saying why.
     const NAME: &'static str;
+    /// Every question in a new process, with the conversation as text (see the module doc).
+    const FRESH_PER_QUESTION: bool;
+    /// The usage of each result is the session's running total, not that answer's own.
+    const CUMULATIVE_USAGE: bool = false;
 
     fn args(&self, model: &str, ctx: &PromptContext) -> Vec<String>;
     /// One user turn as a JSON line (no newline). May write files into `workdir`, the
@@ -117,12 +131,18 @@ pub struct StreamHarness<D: Dialect> {
     dialect: D,
     program: Option<PathBuf>,
     model: String,
-    history_turns: u32,
     timeout: Duration,
     ctx: PromptContext,
     env: Vec<(String, String)>,
     session: Option<Session>,
+    /// Questions a process takes before a fresh one starts, when not `FRESH_PER_QUESTION`.
+    history_turns: u32,
+    /// Questions the running process has had.
     turns: u32,
+    /// The conversation so far, as text (used when `FRESH_PER_QUESTION`).
+    history: TextHistory,
+    /// The running process's usage total so far (for `CUMULATIVE_USAGE`).
+    session_tokens: Option<TokenCount>,
     /// The last rate-limit reading seen.
     usage: Option<Usage>,
     /// Tokens of the last answer, until taken.
@@ -132,7 +152,31 @@ pub struct StreamHarness<D: Dialect> {
 impl<D: Dialect> StreamHarness<D> {
     /// `program: None` looks for `D::PROGRAM` on PATH and in the usual install folders.
     pub fn with_dialect(dialect: D, program: Option<PathBuf>, model: String, history_turns: u32, timeout: Duration, ctx: PromptContext) -> Self {
-        StreamHarness { dialect, program, model, history_turns, timeout, ctx, env: Vec::new(), session: None, turns: 0, usage: None, tokens: None }
+        let history = TextHistory::new(history_turns);
+        StreamHarness {
+            dialect,
+            program,
+            model,
+            timeout,
+            ctx,
+            env: Vec::new(),
+            session: None,
+            history_turns,
+            turns: 0,
+            history,
+            session_tokens: None,
+            usage: None,
+            tokens: None,
+        }
+    }
+
+    /// Questions one process takes.
+    fn session_len(&self) -> u32 {
+        if D::FRESH_PER_QUESTION {
+            1
+        } else {
+            self.history_turns.max(1)
+        }
     }
 
     /// Extra environment for the child process (used by tests to steer fakes).
@@ -219,6 +263,7 @@ impl<D: Dialect> StreamHarness<D> {
         });
         self.session = Some(Session { child, stdin: Some(stdin), lines, stderr });
         self.turns = 0;
+        self.session_tokens = None;
         Ok(())
     }
 
@@ -258,7 +303,7 @@ impl<D: Dialect> StreamHarness<D> {
                 Ok(Some(l)) => match D::parse(&l) {
                     Some(Event::Result { text, is_error, tokens }) => {
                         self.turns += 1;
-                        self.tokens = tokens;
+                        self.tokens = if D::CUMULATIVE_USAGE { self.answer_tokens(tokens) } else { tokens };
                         return Attempt::Answer(if is_error { Err(D::classify_error(&text)) } else { Ok(text) });
                     }
                     Some(Event::RateLimit(windows)) => {
@@ -278,19 +323,27 @@ impl<D: Dialect> StreamHarness<D> {
         }
     }
 
+    /// This answer's share of a running total: the total minus the one before it.
+    fn answer_tokens(&mut self, total: Option<TokenCount>) -> Option<TokenCount> {
+        let total = total?;
+        let before = self.session_tokens.replace(total).unwrap_or(TokenCount { input: 0, output: 0 });
+        Some(TokenCount { input: total.input.saturating_sub(before.input), output: total.output.saturating_sub(before.output) })
+    }
+
     fn turn(&mut self, line: &str) -> Result<String, HarnessError> {
+        let len = self.session_len();
         for try_no in 0..2 {
             let needs_start = match self.session.as_mut() {
                 None => true,
-                Some(s) => !s.alive() || self.turns >= self.history_turns,
+                Some(s) => !s.alive() || self.turns >= len,
             };
             if needs_start {
                 self.start()?;
             }
             match self.attempt(line) {
                 Attempt::Answer(r) => {
-                    if r.is_ok() && self.turns >= self.history_turns {
-                        let _ = self.start(); // fresh session starts now, ready for the next question
+                    if r.is_ok() && self.turns >= len {
+                        let _ = self.start(); // fresh process starts now, ready for the next question
                     }
                     return r;
                 }
@@ -325,6 +378,7 @@ impl<D: Dialect> Harness for StreamHarness<D> {
 
     fn set_context(&mut self, ctx: PromptContext) {
         self.ctx = ctx;
+        self.history.clear(); // another game or other notes: a new conversation
         self.stop_session();
     }
 
@@ -336,9 +390,13 @@ impl<D: Dialect> Harness for StreamHarness<D> {
     fn ask(&mut self, image_jpeg: &[u8], question: &str) -> Result<String, HarnessError> {
         let workdir = Self::workdir();
         std::fs::create_dir_all(&workdir).map_err(|e| HarnessError::Failed(e.to_string()))?;
-        let line = self.dialect.message(&workdir, image_jpeg, question, &self.ctx)?;
+        let text = if D::FRESH_PER_QUESTION { self.history.with_question(question) } else { question.to_string() };
+        let line = self.dialect.message(&workdir, image_jpeg, &text, &self.ctx)?;
         let result = self.turn(&line);
         self.dialect.finish_turn(&workdir);
+        if let (true, Ok(answer)) = (D::FRESH_PER_QUESTION, &result) {
+            self.history.push(question, answer);
+        }
         result
     }
 
@@ -349,6 +407,7 @@ impl<D: Dialect> Harness for StreamHarness<D> {
     }
 
     fn reset(&mut self) {
+        self.history.clear();
         self.stop_session();
     }
 
