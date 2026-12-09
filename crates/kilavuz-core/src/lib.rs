@@ -5,6 +5,7 @@ pub mod paths;
 pub mod settings;
 pub mod audio;
 pub mod stt;
+pub mod ondemand;
 pub mod tts;
 pub mod harness;
 pub mod prompt;
