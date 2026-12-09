@@ -1,6 +1,6 @@
 // Every setting, declared once: its section, its strings (settings.row.<id>.title/.desc) and its control.
 import { useEffect, useState, type ReactNode } from "react";
-import { BotIcon, GaugeIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, GaugeIcon, KeyboardIcon, MicIcon, SettingsIcon, WrenchIcon, PlayIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import * as api from "@/api";
 import { toast } from "sonner";
 import { t } from "@/i18n";
@@ -195,6 +195,31 @@ function Voice({ ctx, lang }: { ctx: RowCtx; lang: api.Lang }) {
   );
 }
 
+/** Whisper small or base. Base mishears Turkish (in our test most Turkish questions came out
+ *  wrong, English was perfect), so choosing it shows a caution unless the player speaks English only. */
+function SpeechModel({ ctx }: { ctx: RowCtx }) {
+  const s = ctx.settings;
+  const caution = s.whisper_model === "base" && s.language !== "en";
+  return (
+    <div className="flex w-56 flex-col items-end gap-1.5">
+      <Choice
+        value={s.whisper_model}
+        items={[
+          { value: "small", label: t("settings.speech_model.small") },
+          { value: "base", label: t("settings.speech_model.base") },
+        ]}
+        onChange={(v) => void ctx.apply({ whisper_model: v as api.Settings["whisper_model"] })}
+      />
+      {caution && (
+        <p role="alert" className="flex gap-1.5 text-xs leading-snug text-[var(--ember-orange)]">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+          {t("settings.speech_model.caution")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Model({ ctx }: { ctx: RowCtx }) {
   const s = ctx.settings;
   const [key, models] =
@@ -259,6 +284,7 @@ export const ROWS: RowDef[] = [
       />
     ),
   },
+  { id: "speech_model", section: "voice", render: (c) => <SpeechModel ctx={c} /> },
   { id: "voice_tr", section: "voice", render: (c) => <Voice ctx={c} lang="tr" /> },
   { id: "voice_en", section: "voice", render: (c) => <Voice ctx={c} lang="en" /> },
   {
