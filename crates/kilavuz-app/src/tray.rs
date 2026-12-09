@@ -118,11 +118,27 @@ pub fn refresh_menu(app: &AppHandle) {
     }
 }
 
+/// The main window's label.
+pub const MAIN: &str = "main";
+
+/// Shows the main window, building it if it is not open. Closing it destroys it (see `main.rs`):
+/// its web page took 200–400 MB, which a tray app need not hold while the player games.
 pub fn open_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        return;
+    }
+    let built = tauri::WebviewWindowBuilder::new(app, MAIN, tauri::WebviewUrl::App("index.html".into()))
+        .title("Kılavuz")
+        .inner_size(960.0, 640.0)
+        .min_inner_size(720.0, 520.0)
+        .resizable(true)
+        .focused(true)
+        .build();
+    if let Err(e) = built {
+        eprintln!("kilavuz: could not open the window: {e}");
     }
 }
 

@@ -45,15 +45,6 @@ fn main() {
             providers::provider_install,
             providers::opencode_connect_terminal,
         ])
-        .on_window_event(|window, event| {
-            // Closing the main window hides it to the tray; only tray → Quit exits.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
         .setup(move |app| {
             let (mut st, rx) = AppState::load();
             let handle = app.handle().clone();
@@ -76,6 +67,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building Kılavuz");
     app.run(|app, event| {
+        // Closing the main window destroys it (`tray::open_main` builds it again); the app
+        // keeps running in the tray. Only tray → Quit (`app.exit`, which has a code) exits.
+        if let RunEvent::ExitRequested { code: None, api, .. } = &event {
+            api.prevent_exit();
+            return;
+        }
         if let RunEvent::Exit = event {
             if let Some(st) = app.try_state::<Mutex<AppState>>() {
                 st.lock().unwrap().shutdown();
