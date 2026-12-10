@@ -16,8 +16,15 @@ pub fn default_extra_dirs() -> Vec<PathBuf> {
         dirs.push(home.join(".opencode").join("bin"));
     }
     #[cfg(windows)]
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        dirs.push(PathBuf::from(appdata).join("npm"));
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        // Where Antigravity's install.ps1 puts agy. It adds this folder to the user's PATH, but a
+        // running app keeps the PATH it started with, so without it agy is found only after a restart.
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("agy").join("bin"));
+        }
     }
     #[cfg(not(windows))]
     {

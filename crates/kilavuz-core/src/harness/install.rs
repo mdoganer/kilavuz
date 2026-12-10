@@ -1,7 +1,8 @@
 //! Installing a provider's CLI with its own official installer, so the user need not do it by hand.
 //!
 //! Each tool is installed for the current user only (no admin rights): Claude Code and Antigravity
-//! put their binary in `~/.local/bin`, OpenCode in `~/.opencode/bin`. Those folders are in
+//! put their binary in `~/.local/bin` (Antigravity on Windows: `%LOCALAPPDATA%\agy\bin`), OpenCode
+//! in `~/.opencode/bin`. Those folders are in
 //! `process::default_extra_dirs`, so the tool is found right after.
 
 use super::process::{self, default_extra_dirs, resolve_program};

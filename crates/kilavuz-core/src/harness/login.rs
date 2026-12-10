@@ -219,7 +219,8 @@ impl LoginHandle {
         if lock(&self.0.steps).is_none() || !self.0.wants_code.swap(false, Ordering::SeqCst) {
             return;
         }
-        if let Some(mut stdin) = lock(&self.0.stdin).take() {
+        // Kept, not taken: agy may still ask where the cursor is. `wants_code` stops a second send.
+        if let Some(stdin) = lock(&self.0.stdin).as_mut() {
             self.0.code_sent.store(true, Ordering::SeqCst);
             // Enter on a terminal is a carriage return.
             let _ = stdin.write_all(format!("{}\r", normalize_code(code)).as_bytes());
@@ -359,7 +360,13 @@ pub fn start_agy(program: &Path, on_step: Box<dyn Fn(LoginStep) + Send>) -> Logi
         if !s.adopt(child) {
             return;
         }
-        let lines = read_lines(reader);
+        let answer = s.clone();
+        let lines = read_lines(reader, move || {
+            if let Some(w) = lock(&answer.stdin).as_mut() {
+                let _ = w.write_all(CURSOR_REPLY);
+                let _ = w.flush();
+            }
+        });
         let (mut text, mut url_shown) = (String::new(), false);
         let mut take = |line: String, text: &mut String| {
             if !url_shown {
@@ -434,16 +441,36 @@ fn spawn_on_pty(program: &Path, args: &[&str]) -> Result<(Box<dyn LoginProc>, Bo
     Ok((Box::new(PtyProc(child)), pair.master, reader))
 }
 
+/// A terminal's "where is the cursor?" request (DSR 6).
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+/// The answer to it: row 1, column 1.
+const CURSOR_REPLY: &[u8] = b"\x1b[1;1R";
+
+/// How many cursor queries end in `new`. `tail` holds the last bytes read before it (fewer than a
+/// query's length, so no query lies wholly in it) and is updated, so a query split across reads counts once.
+fn cursor_queries(tail: &mut Vec<u8>, new: &[u8]) -> usize {
+    tail.extend_from_slice(new);
+    let n = tail.windows(CURSOR_QUERY.len()).filter(|w| *w == CURSOR_QUERY).count();
+    let keep = tail.len().min(CURSOR_QUERY.len() - 1);
+    tail.drain(..tail.len() - keep);
+    n
+}
+
 /// The terminal's output as lines, with carriage returns and escape sequences removed.
-fn read_lines(mut reader: Box<dyn Read + Send>) -> std::sync::mpsc::Receiver<String> {
+/// `on_cursor_query` runs whenever the program asks where the cursor is: it must answer, as a
+/// terminal would, or the program waits for the answer (agy does before it prints anything).
+fn read_lines(mut reader: Box<dyn Read + Send>, on_cursor_query: impl Fn() + Send + 'static) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let (mut buf, mut pending) = ([0u8; 4096], Vec::new());
+        let (mut buf, mut pending, mut tail) = ([0u8; 4096], Vec::new(), Vec::new());
         loop {
             let n = match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
+            for _ in 0..cursor_queries(&mut tail, &buf[..n]) {
+                on_cursor_query();
+            }
             pending.extend_from_slice(&buf[..n]);
             while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = pending.drain(..=i).collect();
@@ -502,6 +529,17 @@ mod tests {
         assert_eq!(clean_line(b"\x1b]0;title\x07  https://accounts.google.com/o?a=1\r\n"), "  https://accounts.google.com/o?a=1");
         assert_eq!(clean_line(b"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\"), "link");
         assert_eq!(clean_line("Işık\r\n".as_bytes()), "Işık");
+    }
+
+    #[test]
+    fn counts_cursor_queries_split_across_reads() {
+        let mut tail = Vec::new();
+        assert_eq!(cursor_queries(&mut tail, b"\x1b[6n\x1b[?9001h"), 1);
+        assert_eq!(cursor_queries(&mut tail, b"text \x1b["), 0);
+        assert_eq!(cursor_queries(&mut tail, b"6"), 0);
+        assert_eq!(cursor_queries(&mut tail, b"n and \x1b[6n"), 2);
+        assert_eq!(cursor_queries(&mut tail, b"6n"), 0, "the query just counted is not counted again");
+        assert!(tail.len() < CURSOR_QUERY.len());
     }
 
     #[test]
